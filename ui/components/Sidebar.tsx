@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { FileUpIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import { FileUpIcon, PlayIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,6 +23,7 @@ export function Sidebar(props: {
   const { snapshot, selected, dirty } = props;
   const protocols = useProtocols();
   const kind = (map: MapSummary) => (map.family && map.family !== MODBUS ? `${protocols.find((protocol) => protocol.family === map.family)?.name ?? map.family}` : map.id);
+  const running = (id: string) => snapshot?.devices.filter((device) => device.running && device.config.map === id).length ?? 0;
   const [search, setSearch] = useState('');
 
   const rows = useMemo(() => {
@@ -40,7 +41,7 @@ export function Sidebar(props: {
   }, [snapshot, search]);
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r bg-sidebar">
+    <aside className="flex w-[168px] shrink-0 flex-col border-r min-[1100px]:w-[216px]">
       <div className="flex gap-1.5 p-2">
         <Button size="sm" className="flex-1" onClick={props.onNew}>
           <PlusIcon />
@@ -54,38 +55,37 @@ export function Sidebar(props: {
       <div className="px-2 pb-2">
         <Input className="h-7" type="search" placeholder={t('맵 찾기', 'Find a map')} aria-label={t('맵 찾기', 'Find a map')} value={search} onChange={(event) => setSearch(event.target.value)} />
       </div>
-      <ul className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+      <ul className="min-h-0 flex-1 overflow-y-auto pb-2">
         {rows.map(({ map, depth }) => (
-          <li key={map.id} className="group relative">
+          <li key={map.id}>
             <button
-              className={cn('w-full rounded-md py-1.5 pr-8 pl-2 text-left text-[13px] outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring', selected === map.id && 'bg-sidebar-accent font-medium')}
-              style={{ paddingLeft: 8 + depth * 14 }}
+              className={cn('w-full py-1.5 pr-2 text-left text-[13px] outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', selected === map.id && 'picked font-medium')}
+              style={{ paddingLeft: 10 + depth * 12 }}
               aria-current={selected === map.id}
               onClick={() => props.onSelect(map.id)}
             >
-              <span className="block truncate">
-                {map.name}
-                {dirty.includes(map.id) && <span className="text-warning"> · {t('저장 안 함', 'unsaved')}</span>}
+              <span className="flex items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate" title={map.name}>
+                  {map.name}
+                </span>
+                {running(map.id) > 0 && (
+                  <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-success" title={t(`실행 중인 기기 ${running(map.id)}대`, `${running(map.id)} device(s) running`)}>
+                    <PlayIcon className="size-3" aria-hidden />
+                    {running(map.id)}
+                  </span>
+                )}
               </span>
-              <span className={cn('block truncate text-[11px] font-normal text-muted-foreground', (map.error || map.issues > 0) && 'text-destructive')}>
+              {dirty.includes(map.id) && <span className="block text-xs font-normal text-warning">{t('저장 안 함', 'Unsaved')}</span>}
+              <span className={cn('block truncate text-xs font-normal text-muted-foreground', (map.error || map.issues > 0) && 'text-destructive')}>
                 {map.error ? explain(map.error, language) : map.issues ? t(`문제 ${map.issues}개`, `${map.issues} problem(s)`) : t(`항목 ${map.points}개 · ${kind(map)}`, `${map.points} points · ${kind(map)}`)}
               </span>
             </button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="absolute top-2 right-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label={t(`${map.name} 삭제`, `Delete ${map.name}`)}
-              onClick={() => props.onDelete(map.id)}
-            >
-              <Trash2Icon />
-            </Button>
           </li>
         ))}
         {snapshot?.brokenMaps.map((map) => (
           <li key={map.id} className="group relative py-1.5 pr-8 pl-2 text-[13px]" title={map.error}>
             <span className="block truncate">{map.id}.yaml</span>
-            <span className="block text-[11px] break-words text-destructive">
+            <span className="block text-xs break-words text-destructive">
               {t('읽을 수 없습니다: ', 'Cannot be read: ')}
               {map.error}
             </span>

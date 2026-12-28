@@ -181,6 +181,8 @@ export interface VariantResult {
   issues: Issue[];
   error: string | null;
   device: DeviceConfig | null;
+  /** 기준 맵과 달라진 첫 항목 */
+  example: { point: string; causes: Cause[] } | null;
 }
 
 export interface ImportPreview {

@@ -72,6 +72,12 @@ const TERMS: Record<string, string> = {
   'Device instance': '기기 인스턴스 번호',
   'IED name': 'IED 이름',
   'Domain id': '도메인 ID',
+  'Network address': '사용할 네트워크 주소',
+  'Use only the network interface with this IP address. Leave empty to use all': '이 IP 를 가진 네트워크만 씁니다. 비우면 모두 씁니다',
+  'Put before the logical device: FIELDMOCK + LD0 = FIELDMOCKLD0': '논리 기기 이름 앞에 붙습니다. 예: FIELDMOCK + LD0 = FIELDMOCKLD0',
+  'tcp and serial wait for the master; client connects to it, logs in and sends heartbeats': '주국의 접속을 기다리거나, 주국에 접속해 로그인과 심박을 보냅니다',
+  'client connects to the master station, logs in and sends heartbeats; tcp waits for the master': '주국에 접속해 로그인과 심박을 보내거나, 주국의 접속을 기다립니다',
+  'tcp runs a small broker here; client publishes to the server address': '내장 브로커를 열거나, 다른 브로커에 접속해 발행합니다',
   'Publish interval (ms)': '발행 주기 (ms)',
   'Client id': '클라이언트 ID',
   'Empty uses fieldmock- and the device id': '비우면 fieldmock- 뒤에 기기 ID 를 붙입니다',
@@ -146,9 +152,9 @@ const NOTES: Record<string, string> = {
   iec104: '총호출, 읽기, 시각 동기, 자발 전송, 단일·이중·설정값 명령(직접 실행). 값은 배율을 적용하기 전 값이고 시각은 UTC 입니다. 선택 후 실행, 계수기, 이중화, TLS 는 안 됩니다',
   dnp3: '정적 데이터 읽기와 SELECT·OPERATE·DIRECT OPERATE. 값은 배율을 적용하기 전 값입니다. 이벤트(클래스 1~3)는 항상 비어 있고 비요청 응답, 시각 동기, 보안 인증은 안 됩니다',
   bacnet: '기기 찾기, 속성 읽기·쓰기(우선순위 포함), 복수 읽기. 값은 배율을 적용하기 전 값입니다. COV, 분할, BBMD, MS/TP 는 안 됩니다',
-  opcua: '탐색, 읽기, 쓰기, 구독. 보안 정책은 None, 사용자는 익명입니다. 서명·암호화, 메서드, 이력은 안 됩니다',
+  opcua: '탐색, 읽기, 쓰기, 구독. 값은 배율을 적용하기 전 값입니다. 보안 정책은 None, 사용자는 익명입니다. 서명·암호화, 배열, 메서드, 이력은 안 됩니다',
   opcda: 'Windows 의 COM/DCOM 인터페이스라 네트워크 프로토콜로 띄울 수 없습니다. OPC UA 를 쓰세요',
-  iec61850: 'MMS 의 이름 목록, 속성 조회, 기본 속성 읽기와 쓰기. 보고, 데이터셋, 제어 모델, GOOSE, SCL 가져오기는 안 됩니다',
+  iec61850: 'MMS 의 이름 목록, 속성 조회, 기본 속성 읽기와 쓰기. 값은 배율을 적용하기 전 값입니다. 보고, 데이터셋, 제어 모델, GOOSE, SCL 가져오기는 안 됩니다',
   dds: '항목마다 토픽 하나를 정해진 타입으로 발행합니다. 구독과 사용자 타입은 안 됩니다. 탐색에 멀티캐스트를 쓰므로 같은 네트워크에서 보입니다',
   mqtt: '항목마다 토픽으로 발행하고 <토픽>/set 으로 쓰기를 받습니다. 내장 브로커를 쓰거나 다른 브로커에 접속합니다. TLS, QoS 2, MQTT 5 는 안 됩니다',
   sparkplug: '탄생·데이터·종료 메시지, NCMD·DCMD 쓰기, 재탄생. 템플릿, 데이터셋, 별칭은 안 됩니다',
@@ -166,3 +172,52 @@ const NOTES: Record<string, string> = {
 
 export const term = (text: string, language: Language) => (language === 'ko' ? (TERMS[text] ?? text) : text);
 export const protocolNote = (protocol: { id: string; note: string }, language: Language) => (language === 'ko' ? (NOTES[protocol.id] ?? protocol.note) : protocol.note);
+
+/** 화면에서 묶어 보여 주는 분류. 여기 없는 프로토콜은 마지막 묶음에 들어간다. */
+export const GROUPS = [
+  { id: 'modbus', ko: 'Modbus', en: 'Modbus', members: ['modbus-tcp', 'modbus-rtu', 'modbus-ascii'] },
+  { id: 'plc', ko: 'PLC', en: 'PLC', members: ['s7', 'ads', 'mc', 'fins', 'enip', 'mewtocol'] },
+  { id: 'power', ko: '전력과 계량', en: 'Power and metering', members: ['iec104', 'dnp3', 'iec61850', 'dlt645', 'dlt698', 'cjt188', 'gdw1376', 'sl651'] },
+  { id: 'it', ko: '건물과 IT 연동', en: 'Buildings and IT', members: ['bacnet', 'opcua', 'mqtt', 'sparkplug', 'http', 'coap', 'dds'] },
+  { id: 'machine', ko: '설비', en: 'Machines', members: ['focas', 'mtconnect', 'open-protocol', 'toledo', 'gb28181'] },
+  { id: 'custom', ko: '직접 정의', en: 'Your own', members: ['custom-tcp', 'custom-udp'] },
+];
+export const groupOf = (id: string) => GROUPS.find((group) => group.members.includes(id))?.id ?? 'custom';
+
+/** 찾기에 쓰는 다른 이름 */
+export const ALIASES: Record<string, string> = {
+  'modbus-tcp': '모드버스',
+  'modbus-rtu': '모드버스 rs485 rs232 시리얼 serial',
+  'modbus-ascii': '모드버스 rs485 rs232 시리얼 serial',
+  s7: 'siemens 지멘스 s7comm s7-300 s7-400 s7-1200 s7-1500 profinet',
+  s7plus: 'siemens 지멘스 s7-1200 s7-1500 tia',
+  ads: 'beckhoff 벡호프 twincat 트윈캣',
+  mc: 'mitsubishi 미쓰비시 미츠비시 melsec 멜섹 slmp 3e',
+  fins: 'omron 오므론 옴론 cj cs cp nj',
+  enip: 'rockwell 로크웰 allen-bradley ab logix cip ethernet/ip 이더넷아이피',
+  mewtocol: 'panasonic 파나소닉 fp',
+  toledo: 'mettler 메틀러 톨레도 scale 저울 중량',
+  dlt645: '중국 전력량계 meter',
+  dlt698: '중국 전력량계 meter',
+  cjt188: '중국 수도 가스 열량계 water gas heat meter',
+  gdw1376: '중국 집중기 concentrator',
+  sl651: '중국 수문 hydrology water',
+  iec104: 'iec 60870-5-104 원격감시 scada rtu',
+  dnp3: 'scada rtu 배전',
+  bacnet: '빌딩 건물 hvac 공조',
+  opcua: 'opc ua',
+  opcda: 'opc da classic',
+  iec61850: '변전소 substation mms goose',
+  mqtt: 'broker 브로커',
+  sparkplug: 'mqtt broker 브로커',
+  http: 'rest json api',
+  coap: 'iot rest',
+  mtconnect: 'cnc 공작기계',
+  focas: 'fanuc 화낙 파낙 cnc 공작기계',
+  'open-protocol': 'atlas copco 아틀라스콥코 torque 토크 체결',
+  gb28181: '중국 cctv camera 카메라 sip',
+  'custom-tcp': '사용자 정의 프레임 직접',
+  'custom-udp': '사용자 정의 프레임 직접',
+  ethercat: 'beckhoff 벡호프 이더캣',
+  profinet: 'siemens 지멘스 프로피넷',
+};

@@ -1,18 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { CopyButton, Field, Note, Select } from '@/components/common';
+import { CopyButton, Field, FormDialog, Note, Select } from '@/components/common';
 import { notationName } from '@/components/Editor';
+import { ProtocolPicker } from '@/components/ProtocolPicker';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { formatAddress } from '@/lib/address';
 import { call, type Info } from '@/lib/api';
 import { slug, uniqueName } from '@/lib/edit';
 import { explain } from '@/lib/messages';
-import { protocolNote } from '@/lib/protocol-text';
 import { usePreferences } from '@/lib/preferences';
-import { families, familyOf, MODBUS, type Protocol, useProtocols } from '@/lib/protocols';
+import { DEFAULT_PROTOCOL, familyOf, MODBUS, type Protocol, useProtocols } from '@/lib/protocols';
 import { AREAS, type Area, type BaseMap, type ImportPreview, type Notation, NOTATIONS, type Order, type Point, type Snapshot } from '@/lib/types';
 
 const taken = (snapshot: Snapshot | null) => (id: string) => !!snapshot && (snapshot.maps.some((map) => map.id === id) || snapshot.brokenMaps.some((map) => map.id === id));
@@ -21,40 +21,12 @@ const emptyMap = (id: string, name: string, points: Point[], protocol: Protocol 
   return !protocol || protocol.family === MODBUS ? { ...common, order: 'ABCD' } : { ...common, notation: 'zero', family: protocol.family, order: protocol.order as Order };
 };
 
-/** 주소 체계 고르기. 만들 수 없는 것은 이유를 아래에 보여 준다. */
-function FamilyField({ value, onChange, className }: { value: string; onChange: (family: string) => void; className?: string }) {
-  const { t, language } = usePreferences();
-  const all = families(useProtocols());
-  const known = all.length ? all : [{ id: MODBUS, name: 'Modbus', ready: true, protocols: [] }];
-  const chosen = known.find((family) => family.id === value)?.protocols.find((protocol) => protocol.support !== 'full' && protocol.note);
-  const blocked = known.flatMap((family) => (family.ready ? [] : family.protocols));
-  return (
-    <div className={className}>
-      <Field label={t('기기 종류', 'Kind of device')} hint={t('주소를 적는 방식이 달라집니다. 만든 뒤에는 바꿀 수 없습니다', 'Decides how addresses are written. It cannot be changed later')}>
-        <Select value={value} onChange={onChange} options={known.map((family) => ({ value: family.id, label: family.ready ? family.name : `${family.name} — ${t('지원하지 않음', 'not supported')}`, disabled: !family.ready }))} />
-      </Field>
-      {chosen && <p className="mt-1.5 text-xs text-muted-foreground">{protocolNote(chosen, language)}</p>}
-      {blocked.length > 0 && (
-        <details className="mt-1.5 text-xs text-muted-foreground">
-          <summary className="cursor-pointer">{t(`지원하지 않는 ${blocked.length}개와 이유`, `${blocked.length} not supported, and why`)}</summary>
-          <ul className="mt-1 flex max-h-40 flex-col gap-1 overflow-y-auto">
-            {blocked.map((protocol) => (
-              <li key={protocol.id}>
-                <span className="text-foreground">{protocol.name}</span>: {protocolNote(protocol, language)}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
-  );
-}
-
 interface Common {
   open: boolean;
   onClose: () => void;
   snapshot: Snapshot | null;
-  onCreate: (map: BaseMap) => Promise<void>;
+  /** 고른 프로토콜은 이 맵의 기기를 추가할 때 먼저 제안한다 */
+  onCreate: (map: BaseMap, protocol?: string) => Promise<void>;
 }
 
 /** 열 때마다 새로 만들어 이전 입력이 남지 않게 한다. */
@@ -64,62 +36,83 @@ export function NewMapDialog(props: Common & { copyFrom: BaseMap | null }) {
 
 function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: BaseMap | null }) {
   const { t, language } = usePreferences();
+  const protocols = useProtocols();
   const [name, setName] = useState('');
   const [id, setId] = useState<string | null>(null);
   const [copy, setCopy] = useState<'empty' | 'copy'>('empty');
   const [error, setError] = useState<string | null>(null);
-  const [family, setFamily] = useState(MODBUS);
-  const protocol = useProtocols().find((protocol) => protocol.family === family);
+  const [chosen, setChosen] = useState(DEFAULT_PROTOCOL);
+  const protocol = protocols.find((protocol) => protocol.id === chosen);
   const finalId = id ?? slug(name, taken(snapshot));
+  const blocked = copy === 'empty' && !!protocol && !protocol.ready;
   const create = () => {
     const map = copy === 'copy' && copyFrom ? { ...copyFrom, id: finalId, name: name.trim() } : emptyMap(finalId, name.trim(), [], protocol);
-    onCreate(map).catch((error) => setError(explain(error, language)));
+    onCreate(map, copy === 'empty' ? chosen : undefined).catch((error) => setError(explain(error, language)));
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t('새 맵', 'New map')}</DialogTitle>
-        </DialogHeader>
-        <form
-          id="new-map"
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create();
-          }}
-        >
-          <Field label={t('이름', 'Name')}>
-            <Input autoFocus placeholder={t('예: ACME 전력량계 PM100', 'e.g. ACME power meter PM100')} value={name} onChange={(event) => setName(event.target.value)} />
-          </Field>
-          <Field label="ID" hint={t('파일 이름으로 쓰입니다. 영문 소문자, 숫자, -, _ 만 됩니다', 'Used as the file name. Lowercase letters, digits, - and _')}>
-            <Input className="font-mono" value={finalId} onChange={(event) => setId(event.target.value)} />
-          </Field>
-          {copyFrom && (
-            <Field label={t('내용', 'Contents')}>
-              <Select
-                value={copy}
-                onChange={setCopy}
-                options={[
-                  { value: 'empty', label: t('빈 맵', 'Empty') },
-                  { value: 'copy', label: t(`${copyFrom.name} 복제 (저장된 내용)`, `Copy of ${copyFrom.name} (as saved)`) },
-                ]}
-              />
-            </Field>
-          )}
-          {copy === 'empty' && <FamilyField value={family} onChange={setFamily} />}
-        </form>
-        {error && <Note tone="error">{error}</Note>}
-        <DialogFooter>
+    <FormDialog
+      title={t('새 맵', 'New map')}
+      className="sm:max-w-3xl"
+      onClose={onClose}
+      footer={
+        <>
+          {error && <p className="min-w-0 flex-1 text-[13px] break-words text-destructive" role="alert">{error}</p>}
           <Button variant="outline" onClick={onClose}>
             {t('취소', 'Cancel')}
           </Button>
-          <Button type="submit" form="new-map" disabled={!name.trim() || !finalId}>
+          <Button type="submit" form="new-map" disabled={!name.trim() || !finalId || blocked}>
             {t('만들기', 'Create')}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <form
+        id="new-map"
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (name.trim() && finalId && !blocked) create();
+        }}
+      >
+        <Field label={t('이름', 'Name')}>
+          <Input autoFocus placeholder={t('예: ACME 전력량계 PM100', 'e.g. ACME power meter PM100')} value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          {id === null ? (
+            <>
+              <span className="font-mono">maps/{finalId}.yaml</span>
+              <button type="button" className="underline underline-offset-2" onClick={() => setId(finalId)}>
+                {t('파일 이름 바꾸기', 'Change the file name')}
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="font-mono">maps/</span>
+              <Input className="h-7 w-56 font-mono" aria-label={t('파일 이름', 'File name')} value={id} onChange={(event) => setId(event.target.value)} />
+              {t('영문 소문자, 숫자, -, _', 'Lowercase letters, digits, - and _')}
+            </>
+          )}
+        </p>
+        {copyFrom && (
+          <Field label={t('내용', 'Contents')}>
+            <Select
+              value={copy}
+              onChange={setCopy}
+              options={[
+                { value: 'empty', label: t('빈 맵', 'Empty') },
+                { value: 'copy', label: t(`${copyFrom.name} 복제 (저장된 내용)`, `Copy of ${copyFrom.name} (as saved)`) },
+              ]}
+            />
+          </Field>
+        )}
+        {copy === 'empty' && (
+          <div className="flex flex-col gap-1">
+            <p className="text-xs text-muted-foreground">{t('흉내 낼 기기의 프로토콜. 주소를 적는 방식이 정해지며 만든 뒤에는 바꿀 수 없습니다', 'Protocol of the device. It decides how addresses are written and cannot be changed later')}</p>
+            <ProtocolPicker value={chosen} onChange={(protocol) => setChosen(protocol.id)} />
+          </div>
+        )}
+      </form>
+    </FormDialog>
   );
 }
 
@@ -135,7 +128,10 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
   const [notation, setNotation] = useState<Notation | ''>('');
   const [area, setArea] = useState<Area>('holding');
   const [family, setFamily] = useState(familyOf(target));
-  const protocol = useProtocols().find((protocol) => protocol.family === family);
+  const protocols = useProtocols();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const protocol = protocols.find((protocol) => protocol.id === chosen) ?? protocols.find((protocol) => protocol.family === family);
   const modbus = family === MODBUS;
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [name, setName] = useState('');
@@ -180,22 +176,51 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
   const addressColumn = preview?.columns.address;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{t('CSV 가져오기', 'Import CSV')}</DialogTitle>
-          <DialogDescription>{t('엑셀 파일은 CSV 로 저장한 뒤 고르세요. 첫 줄은 열 이름이어야 합니다.', 'Save Excel files as CSV first. The first row must hold the column names.')}</DialogDescription>
-        </DialogHeader>
+    <FormDialog
+      title={t('CSV 가져오기', 'Import CSV')}
+      description={t('엑셀 파일은 CSV 로 저장한 뒤 고르세요. 첫 줄은 열 이름이어야 합니다.', 'Save Excel files as CSV first. The first row must hold the column names.')}
+      className="sm:max-w-3xl"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            {t('취소', 'Cancel')}
+          </Button>
+          {target && (
+            <Button variant="outline" disabled={!points.length || familyOf(target) !== family} onClick={() => onAppend(unique(target.points))}>
+              {t(`${target.name} 에 추가`, `Add to ${target.name}`)}
+            </Button>
+          )}
+          <Button
+            disabled={!points.length || !name.trim() || !protocol?.ready}
+            onClick={() => onCreate(emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon'), chosen ?? undefined).catch((error) => setError(explain(error, language)))}
+          >
+            {t(`항목 ${points.length}개로 새 맵 만들기`, `Create a map with ${points.length} points`)}
+          </Button>
+        </>
+      }
+    >
         <input type="file" accept=".csv,.tsv,.txt" aria-label={t('CSV 파일', 'CSV file')} className="text-sm file:mr-3 file:rounded-md file:border file:border-input file:bg-transparent file:px-3 file:py-1" onChange={(event) => void choose(event.target.files?.[0])} />
         {file && preview && (
           <>
-            <FamilyField
-              value={family}
-              onChange={(value) => {
-                setFamily(value);
-                void read(file.bytes, { notation, area, columns: preview.columns, family: value });
-              }}
-            />
+            <div className="flex items-center gap-2 text-[13px]">
+              <span className="text-muted-foreground">{t('프로토콜', 'Protocol')}</span>
+              <span className="font-medium">{protocol?.name}</span>
+              <Button type="button" size="sm" variant="outline" onClick={() => setPicking(!picking)}>
+                {picking ? t('접기', 'Close') : t('바꾸기', 'Change')}
+              </Button>
+            </div>
+            {picking && (
+              <ProtocolPicker
+                autoFocus
+                value={protocol?.id ?? ''}
+                onChange={(next) => {
+                  setChosen(next.id);
+                  setFamily(next.family);
+                  if (next.ready) void read(file.bytes, { notation, area, columns: preview.columns, family: next.family });
+                }}
+              />
+            )}
             {modbus && (
             <div className="grid grid-cols-2 gap-3">
               <Field label={t('파일의 주소 표기', 'Address style in the file')} hint={addressColumn !== undefined ? t(`첫 주소: ${preview.sample[0]?.[addressColumn] ?? ''}`, `First address: ${preview.sample[0]?.[addressColumn] ?? ''}`) : undefined}>
@@ -263,24 +288,7 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
           </>
         )}
         {error && <Note tone="error">{error}</Note>}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t('취소', 'Cancel')}
-          </Button>
-          {target && (
-            <Button variant="outline" disabled={!points.length || familyOf(target) !== family} onClick={() => onAppend(unique(target.points))}>
-              {t(`${target.name} 에 추가`, `Add to ${target.name}`)}
-            </Button>
-          )}
-          <Button
-            disabled={!points.length || !name.trim()}
-            onClick={() => onCreate(emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon')).catch((error) => setError(explain(error, language)))}
-          >
-            {t(`항목 ${points.length}개로 새 맵 만들기`, `Create a map with ${points.length} points`)}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </FormDialog>
   );
 }
 
