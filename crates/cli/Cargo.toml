@@ -1,0 +1,20 @@
+[package]
+name = "fieldmock-cli"
+description = "Command line and MCP server for FieldMock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "fieldmock_cli"
+
+[[bin]]
+name = "fieldmock"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+fieldmock-engine = { path = "../engine" }
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread", "signal", "sync"] }

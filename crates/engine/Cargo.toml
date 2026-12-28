@@ -1,0 +1,19 @@
+[package]
+name = "fieldmock-engine"
+description = "Modbus TCP devices, workspace files and the control API for FieldMock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+csv = "1"
+fieldmock-core = { path = "../core" }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

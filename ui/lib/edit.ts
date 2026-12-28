@@ -1,0 +1,136 @@
+import { parseAddress } from './address';
+import { AREAS, type BaseMap, type DataType, type Notation, type Point, TYPES } from './types';
+
+export function words(point: Point): number {
+  switch (point.type) {
+    case 'int32':
+    case 'uint32':
+    case 'float32':
+      return 2;
+    case 'int64':
+    case 'uint64':
+    case 'float64':
+      return 4;
+    case 'string':
+      return Math.max(1, Math.ceil((point.length ?? 2) / 2));
+    default:
+      return 1;
+  }
+}
+
+export const isBitArea = (point: Point) => point.area === 'coil' || point.area === 'discrete';
+export const isMultiWord = (type: DataType) => /(32|64)$/.test(type);
+export const isNumeric = (type: DataType) => type !== 'bool' && type !== 'string';
+
+/** 타입이나 영역이 바뀌어 더는 맞지 않는 설정을 정리한다. */
+export function tidyPoint(point: Point): Point {
+  const next = { ...point };
+  if (isBitArea(next)) next.type = 'bool';
+  if (next.order && (next.type === 'bool' || (next.order.length === 4) !== isMultiWord(next.type))) delete next.order;
+  if (next.type !== 'int8' && next.type !== 'uint8') delete next.byte;
+  if (next.type === 'string') next.length ??= 16;
+  else delete next.length;
+  if (!isNumeric(next.type)) {
+    delete next.scale;
+    delete next.offset;
+  }
+  if (next.type !== 'uint16') delete next.bits;
+  if (next.source && next.type === 'string' && next.source.kind !== 'fixed') delete next.source;
+  return next;
+}
+
+export function uniqueName(points: Point[], base: string): string {
+  const taken = new Set(points.map((point) => point.name));
+  if (!taken.has(base)) return base;
+  for (let number = 2; ; number++) if (!taken.has(`${base}_${number}`)) return `${base}_${number}`;
+}
+
+/** 마지막 항목 바로 뒤 주소에 같은 타입의 새 항목을 만든다. */
+export function nextPoint(points: Point[], after?: Point): Point {
+  const last = after ?? points.at(-1);
+  if (!last) return { name: 'point', area: 'holding', address: 0, type: 'uint16', access: 'rw' };
+  return tidyPoint({
+    name: uniqueName(points, 'point'),
+    area: last.area,
+    address: Math.min(65535, last.address + words(last)),
+    type: last.type,
+    length: last.length,
+    access: last.access ?? 'rw',
+  });
+}
+
+/** 스프레드시트에서 복사한 행(주소, 이름, 타입, 배율, 단위)을 항목으로 바꾼다. */
+export function parsePaste(text: string, notation: Notation, existing: Point[]): { points: Point[]; skipped: number } {
+  const points: Point[] = [];
+  let skipped = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [address = '', name = '', type = '', scale = '', unit = ''] = line.split('\t').map((cell) => cell.trim());
+    const parsed = parseAddress(address, notation);
+    const kind = TYPES.find((candidate) => candidate === type.toLowerCase()) ?? (type ? undefined : 'uint16');
+    const factor = scale ? Number(scale) : 1;
+    if (!parsed || !kind || !Number.isFinite(factor) || factor === 0) {
+      skipped++;
+      continue;
+    }
+    const point: Point = {
+      name: uniqueName([...existing, ...points], name || `p${parsed.address}`),
+      area: parsed.area ?? 'holding',
+      address: parsed.address,
+      type: kind,
+      access: 'rw',
+    };
+    if (factor !== 1) point.scale = factor;
+    if (unit) point.unit = unit;
+    points.push(tidyPoint(point));
+  }
+  return { points, skipped };
+}
+
+export const sortPoints = (points: Point[]) =>
+  [...points].sort((a, b) => AREAS.indexOf(b.area) - AREAS.indexOf(a.area) || a.address - b.address);
+
+export function slug(name: string, taken: (id: string) => boolean, fallback = 'map'): string {
+  const base =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50) || fallback;
+  if (!taken(base)) return base;
+  for (let number = 2; ; number++) if (!taken(`${base}-${number}`)) return `${base}-${number}`;
+}
+
+export interface Draft {
+  map: BaseMap;
+  /** 편집을 시작한 저장본의 버전 */
+  rev: string;
+  saved: BaseMap;
+  past: BaseMap[];
+  future: BaseMap[];
+}
+
+const HISTORY = 100;
+
+export const startDraft = (map: BaseMap, rev: string): Draft => ({ map, rev, saved: map, past: [], future: [] });
+export const isDirty = (draft: Draft) => JSON.stringify(draft.map) !== JSON.stringify(draft.saved);
+export const change = (draft: Draft, map: BaseMap): Draft =>
+  JSON.stringify(map) === JSON.stringify(draft.map) ? draft : { ...draft, map, past: [...draft.past, draft.map].slice(-HISTORY), future: [] };
+
+export function undo(draft: Draft): Draft {
+  const previous = draft.past.at(-1);
+  return previous ? { ...draft, map: previous, past: draft.past.slice(0, -1), future: [draft.map, ...draft.future] } : draft;
+}
+
+export function redo(draft: Draft): Draft {
+  const [next, ...future] = draft.future;
+  return next ? { ...draft, map: next, past: [...draft.past, draft.map], future } : draft;
+}
+
+/** "0, 1, -1, 100" 같은 입력을 숫자 목록으로 바꾼다. 잘못된 값이 있으면 null. */
+export function parseNumbers(text: string, integer: boolean): number[] | null {
+  const parts = text.split(/[\s,]+/).filter(Boolean);
+  const numbers = parts.map(Number);
+  if (numbers.some((value) => !Number.isFinite(value) || (integer && !Number.isInteger(value)))) return null;
+  return [...new Set(numbers)];
+}

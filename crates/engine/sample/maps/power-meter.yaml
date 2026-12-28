@@ -1,0 +1,20 @@
+schema: 1
+id: power-meter
+name: 전력량계 예시
+notation: modicon
+unmapped: error
+order: ABCD
+points:
+  - { name: voltage, area: holding, address: 0, type: uint16, scale: 0.1, unit: V, access: r, description: 전압, source: { kind: sine, min: 218, max: 222, periodSec: 60 } }
+  - { name: current, area: holding, address: 2, type: float32, unit: A, access: r, description: 전류, source: { kind: walk, min: 10, max: 15, step: 0.2 } }
+  - { name: power, area: holding, address: 4, type: int32, unit: W, access: r, description: 유효전력, source: { kind: walk, min: 2100, max: 3300, step: 40 } }
+  - { name: energy, area: holding, address: 6, type: uint64, scale: 0.01, unit: kWh, access: r, description: 누적 전력량, source: { kind: counter, min: 0, max: 100000, step: 0.01 } }
+  - name: status
+    area: holding
+    address: 10
+    type: uint16
+    description: 상태
+    bits:
+      - { name: running, bit: 0 }
+      - { name: mode, bit: 1, width: 2, labels: { 0: 정지, 1: 자동, 2: 수동 } }
+  - { name: relay, area: coil, address: 0, type: bool, description: 차단 릴레이 }

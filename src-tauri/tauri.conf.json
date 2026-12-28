@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FieldMock",
+  "version": "0.0.1",
+  "identifier": "com.mintsoft.fieldmock",
+  "mainBinaryName": "fieldmock",
+  "build": {
+    "frontendDist": "../ui/out",
+    "devUrl": "http://localhost:3459",
+    "beforeDevCommand": "npm --prefix ui run dev",
+    "beforeBuildCommand": "npm --prefix ui run build"
+  },
+  "app": {
+    "windows": [{ "title": "FieldMock", "width": 1320, "height": 840, "minWidth": 900, "minHeight": 560 }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "Modbus device simulator for any memory map",
+    "longDescription": "Create, vary and run Modbus memory maps without the hardware, and see why a collector reads them wrong.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.0" },
+    "linux": { "deb": { "depends": [] } }
+  }
+}

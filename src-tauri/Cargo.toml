@@ -1,0 +1,23 @@
+[package]
+name = "fieldmock-app"
+description = "Desktop app for simulating Modbus devices with any memory map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "fieldmock_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+fieldmock-cli = { path = "../crates/cli" }
+fieldmock-engine = { path = "../crates/engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["sync"] }

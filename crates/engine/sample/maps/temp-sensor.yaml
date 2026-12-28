@@ -1,0 +1,11 @@
+schema: 1
+id: temp-sensor
+name: 온습도 센서 예시
+notation: modicon
+unmapped: error
+order: CDAB
+points:
+  - { name: temperature, area: input, address: 0, type: int16, scale: 0.1, unit: ℃, access: r, description: 온도, source: { kind: sine, min: -5, max: 32, periodSec: 120 } }
+  - { name: humidity, area: input, address: 1, type: uint16, scale: 0.1, unit: "%", access: r, description: 습도, source: { kind: walk, min: 30, max: 70, step: 0.5 } }
+  - { name: dewPoint, area: input, address: 2, type: float32, unit: ℃, access: r, description: 이슬점, source: { kind: sine, min: 2, max: 12, periodSec: 120 } }
+  - { name: alarm, area: discrete, address: 0, type: bool, access: r, description: 고온 경보 }

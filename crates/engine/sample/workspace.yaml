@@ -1,0 +1,4 @@
+schema: 1
+devices:
+  - { id: power-meter-1, name: 전력량계 1, map: power-meter, host: 127.0.0.1, port: 5020, unitId: 1 }
+  - { id: temp-sensor-1, name: 온습도 센서 1, map: temp-sensor, host: 127.0.0.1, port: 5020, unitId: 2 }
