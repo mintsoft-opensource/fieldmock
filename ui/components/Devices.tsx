@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { formatAddress } from '@/lib/address';
 import { call } from '@/lib/api';
-import { newDevice, placeOf, protocolOf, rootOf, unitOf } from '@/lib/devices';
+import { isStale, newDevice, placeOf, protocolOf, rootOf, unitOf } from '@/lib/devices';
 import { explain } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
@@ -159,8 +159,9 @@ export function Devices({
           create={form.create}
           snapshot={snapshot}
           onClose={() => setForm(null)}
-          onSaved={(id) => {
+          onSaved={({ id, map }) => {
             setForm(null);
+            if (rootOf(maps, map) !== root) onScope('all');
             onSelect(id);
             void refresh();
           }}
@@ -176,7 +177,9 @@ function Details({ device, map, refresh, fail, onEdit, onCompare, onTraffic, onD
   const protocol = protocolOf(useProtocols(), config);
   const place = placeOf(protocol, config);
   const [points, setPoints] = useState<PointView[]>([]);
-  const [addresses, setAddresses] = useState<Record<string, string>>({});
+  const [saved, setAddresses] = useState<Record<string, string>>({});
+  // 이전 맵으로 실행 중이면 저장된 맵의 주소는 이 값의 주소가 아니다
+  const addresses: Record<string, string> = isStale(device) ? {} : saved;
   const [open, setOpen] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);

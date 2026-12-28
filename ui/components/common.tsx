@@ -57,7 +57,7 @@ export function Select<T extends string>({
   );
 }
 
-/** 입력하는 동안은 화면에만 두고, 벗어나거나 Enter 를 누르면 넘긴다. onCommit 이 false 를 돌려주면 원래 값으로 되돌린다. */
+/** 입력하는 동안은 화면에만 두고, 벗어나거나 Enter 를 누르면 넘긴다. onCommit 이 false 를 돌려주면 입력을 남겨 고치게 하고, Escape 로 원래 값으로 되돌린다. */
 export function CommitInput({
   value,
   onCommit,
@@ -65,16 +65,19 @@ export function CommitInput({
   ...props
 }: Omit<React.ComponentProps<'input'>, 'value' | 'onChange'> & { value: string; onCommit: (value: string) => boolean | void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [rejected, setRejected] = useState(false);
   const commit = () => {
-    if (draft !== null && draft !== value) onCommit(draft);
-    setDraft(null);
+    const refused = draft !== null && draft !== value && onCommit(draft) === false;
+    setRejected(refused);
+    if (!refused) setDraft(null);
   };
   return (
     <input
       autoComplete="off"
       spellCheck={false}
       {...props}
-      className={cn('cell', className)}
+      {...(rejected && { 'aria-invalid': true, 'data-rejected': '' })}
+      className={cn('cell', className, rejected && 'border-destructive text-destructive')}
       value={draft ?? value}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
@@ -83,7 +86,10 @@ export function CommitInput({
         // 입력 중에는 되돌리기가 맵이 아니라 글자에 적용되게 한다
         if (draft !== null && (event.metaKey || event.ctrlKey) && event.code === 'KeyZ') return event.stopPropagation();
         if (event.key === 'Enter') commit();
-        if (event.key === 'Escape') setDraft(null);
+        if (event.key === 'Escape') {
+          setDraft(null);
+          setRejected(false);
+        }
         props.onKeyDown?.(event);
       }}
     />

@@ -121,6 +121,20 @@ export function Editor(props: {
     updateRef.current((map) => ({ ...map, points: map.points.map((point, at) => (at === index ? tidyPoint({ ...point, ...fields }) : point)) }));
   }, []);
   const select = useCallback((index: number) => setRow(index), []);
+  const failRef = useRef(props.fail);
+  useEffect(() => {
+    failRef.current = props.fail;
+  });
+  const reject = useCallback((reason: string): false => {
+    failRef.current(reason);
+    return false;
+  }, []);
+  /** 읽지 못한 입력이 남아 있으면 저장하지 않고 그 칸으로 간다 */
+  const save = () => {
+    const cell = grid.current?.querySelector<HTMLInputElement>('[data-rejected]');
+    if (cell) cell.focus();
+    else props.onSave(false);
+  };
 
   useEffect(() => {
     if (focusRow.current === null) return;
@@ -156,6 +170,14 @@ export function Editor(props: {
     } else if (command && event.code === 'KeyZ') {
       event.preventDefault();
       onDraft(event.shiftKey ? redo : undo);
+    } else if (event.key === 'Tab' && !command && input.dataset.column === (event.shiftKey ? 'address' : 'unit')) {
+      // 다음 행이 아직 그려지지 않았어도 표 밖으로 나가지 않게 한다
+      const target = row + (event.shiftKey ? -1 : 1);
+      if (target < 0 || target >= map!.points.length) return;
+      event.preventDefault();
+      focusRow.current = { row: target, column: event.shiftKey ? 'unit' : 'address' };
+      setRow(target);
+      reveal(target);
     } else if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) && input.dataset.column && input instanceof HTMLInputElement) {
       const target = row + (event.key === 'ArrowUp' ? -1 : 1);
       if (target < 0 || target >= map!.points.length) return;
@@ -235,7 +257,7 @@ export function Editor(props: {
               <Button variant="ghost" size="icon-sm" disabled={!draft.future.length} aria-label={t('다시 실행', 'Redo')} title={t('다시 실행', 'Redo')} onClick={() => onDraft(redo)}>
                 <Redo2Icon />
               </Button>
-              <Button size="sm" id="save-map" disabled={!dirty || props.stale} onClick={() => props.onSave(false)}>
+              <Button size="sm" id="save-map" disabled={!dirty || props.stale} onClick={save}>
                 <SaveIcon />
                 {t('저장', 'Save')}
               </Button>
@@ -329,6 +351,7 @@ export function Editor(props: {
               text={live ? views[map.points[index]!.name]?.text : undefined}
               onSelect={select}
               onChange={setPoint}
+              onReject={reject}
             />
           ))}
         </div>
@@ -402,6 +425,7 @@ const Row = memo(function Row({
   text,
   onSelect,
   onChange,
+  onReject,
 }: {
   index: number;
   point: Point;
@@ -413,6 +437,8 @@ const Row = memo(function Row({
   text: string | undefined;
   onSelect: (index: number) => void;
   onChange: (index: number, fields: Partial<Point>) => void;
+  /** 이유를 알리고 false 를 돌려주어 입력이 칸에 남게 한다 */
+  onReject: (reason: string) => false;
 }) {
   const { t } = usePreferences();
   const set = (fields: Partial<Point>) => onChange(index, fields);
@@ -439,7 +465,8 @@ const Row = memo(function Row({
         onCommit={(text) => {
           if (layout !== 'modbus') return set({ at: text.trim() });
           const parsed = parseAddress(text, map.notation);
-          if (parsed) set(parsed);
+          if (!parsed) return onReject(`cannot read address "${text}"`);
+          set(parsed);
         }}
       />
       {layout === 'modbus' && <Pick label={t('영역', 'Area')} disabled={!editable} value={point.area} options={AREAS.map((area) => [area, areaName(area, t)])} onChange={(area) => set({ area: area as Point['area'] })} />}
@@ -466,7 +493,8 @@ const Row = memo(function Row({
           value={String(point.scale ?? 1)}
           onCommit={(text) => {
             const scale = Number(text);
-            if (text.trim() && Number.isFinite(scale) && scale !== 0) set({ scale });
+            if (!text.trim() || !Number.isFinite(scale) || scale === 0) return onReject(`cannot read scale "${text}"`);
+            set({ scale });
           }}
         />
       ) : (

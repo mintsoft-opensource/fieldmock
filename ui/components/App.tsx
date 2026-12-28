@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Variants } from '@/components/Variants';
 import { appInfo, call, chooseWorkspace, type Info, openSample } from '@/lib/api';
 import { change, type Draft, isDirty, startDraft } from '@/lib/edit';
-import { isStale, rootOf } from '@/lib/devices';
+import { isStale, revisionOf, rootOf } from '@/lib/devices';
 import { readDrafts, writeDrafts } from '@/lib/drafts';
 import { explain } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
@@ -38,6 +38,7 @@ export function App() {
   const [scope, setScope] = useState<Scope>('family');
   const [reader, setReader] = useState<string | null>(null);
   const [targets, setTargets] = useState<string[] | null>(null);
+  const [method, setMethod] = useState<'map' | 'file'>('map');
   const [traffic, setTraffic] = useState({ open: false, device: '' });
   const [preferred, setPreferred] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<Dialogs>(null);
@@ -95,17 +96,7 @@ export function App() {
     localStorage.setItem(`last:${workspace}`, id);
   };
 
-  // 기준 맵이 바뀌면 변형의 내용도 바뀌므로 상위 맵의 버전까지 본다
-  const revision = useMemo(() => {
-    const chain: string[] = [];
-    let map = summary;
-    while (map && chain.length < 50) {
-      chain.push(map.rev);
-      const base = map.base;
-      map = base ? (snapshot?.maps.find((other) => other.id === base) ?? null) : null;
-    }
-    return chain.join();
-  }, [summary, snapshot]);
+  const revision = useMemo(() => revisionOf(snapshot?.maps ?? [], selected), [snapshot, selected]);
 
   const latest = useRef(0);
   const load = useCallback(
@@ -235,14 +226,16 @@ export function App() {
     ['devices', family.length ? t(`기기 ${running}/${family.length}`, `Devices ${running}/${family.length}`) : t('기기', 'Devices')],
     ['compare', t('비교', 'Compare')],
   ];
-  const openDevice = (id: string | null) => {
-    if (id && !family.some((device) => device.config.id === id)) setScope('all');
-    if (id) setDevice(id);
+  const openDevice = (id: string) => {
+    const map = devices.find((device) => device.config.id === id)?.config.map;
+    if (map && rootOf(maps, map) !== root) setScope('all');
+    setDevice(id);
     setView('devices');
   };
   const compare = (reader: string | null, ids: string[]) => {
     setReader(reader);
     setTargets(ids);
+    setMethod('map');
     setView('compare');
   };
 
@@ -397,6 +390,8 @@ export function App() {
                     setTargets(null);
                   }}
                   targets={targets}
+                  mode={method}
+                  onMode={setMethod}
                   onTargets={setTargets}
                   refresh={refresh}
                   fail={fail}
@@ -406,7 +401,7 @@ export function App() {
             )}
           </div>
           {traffic.open && (
-            <Log key={workspace} total={snapshot?.frames ?? 0} devices={devices} device={traffic.device} onDevice={(device) => setTraffic({ open: true, device })} onClose={() => setTraffic({ open: false, device: traffic.device })} fail={fail} />
+            <Log key={workspace} total={snapshot?.frames ?? 0} devices={devices} device={traffic.device === '?' || devices.some((device) => device.config.id === traffic.device) ? traffic.device : ''} onDevice={(device) => setTraffic({ open: true, device })} onClose={() => setTraffic({ open: false, device: traffic.device })} fail={fail} />
           )}
         </main>
       </div>

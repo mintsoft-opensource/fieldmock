@@ -9,7 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { causeSides } from '@/lib/address';
 import { call } from '@/lib/api';
-import { protocolOf, rootOf } from '@/lib/devices';
+import { protocolOf, revisionOf, rootOf } from '@/lib/devices';
 import { usePreferences } from '@/lib/preferences';
 import { familyOf, useProtocols } from '@/lib/protocols';
 import type { BaseMap, Cause, MapDetails, Report, ReportRow, Snapshot } from '@/lib/types';
@@ -35,6 +35,8 @@ export function Compare({
   onReader,
   targets: chosen,
   onTargets,
+  mode,
+  onMode: setMode,
   refresh,
   fail,
   onDevice,
@@ -45,13 +47,14 @@ export function Compare({
   /** null 이면 읽는 쪽 맵과 그 변형의 기기 전부 */
   targets: string[] | null;
   onTargets: (ids: string[] | null) => void;
+  mode: 'map' | 'file';
+  onMode: (mode: 'map' | 'file') => void;
   refresh: () => Promise<void>;
   fail: (error: unknown) => void;
   onDevice: (id: string) => void;
 }) {
   const { t } = usePreferences();
   const protocols = useProtocols();
-  const [mode, setMode] = useState<'map' | 'file'>('map');
   const [text, setText] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [all, setAll] = useState(false);
@@ -64,11 +67,14 @@ export function Compare({
   const readable = running.filter((device) => familyOf(maps.find((other) => other.id === device.config.map)) === familyOf(map));
   const related = readable.filter((device) => rootOf(maps, device.config.map) === rootOf(maps, reader));
   const picked = chosen && readable.filter((device) => chosen.includes(device.config.id));
-  const targets = picked?.length ? picked : related;
-  const target = !picked?.length ? '' : picked.length === 1 ? picked[0]!.config.id : '*';
+  // 고른 기기가 멈췄다고 다른 기기를 대신 읽으면 엉뚱한 결과를 믿게 된다
+  const targets = picked ?? related;
+  const missing = chosen ? chosen.length - targets.length : 0;
+  const target = !chosen ? '' : chosen.length === 1 ? chosen[0]! : '*';
 
-  const rev = (id: string) => maps.find((map) => map.id === id)?.rev;
+  const rev = (id: string) => revisionOf(maps, id);
   const key = mode === 'file' ? `file ${text}` : JSON.stringify([reader, rev(reader), ...targets.map((device) => [device.config, rev(device.config.map)])]);
+  const name = (id: string) => snapshot?.devices.find((device) => device.config.id === id)?.config.name ?? id;
   const run = async () => {
     setBusy(true);
     try {
@@ -117,11 +123,12 @@ export function Compare({
                 options={[
                   { value: '', label: t(`이 맵과 변형의 기기 ${related.length}대`, `${related.length} device(s) of this map and its variants`) },
                   ...(target === '*' ? [{ value: '*', label: t(`방금 만든 기기 ${targets.length}대`, `${targets.length} devices just created`) }] : []),
+                  ...(chosen?.length === 1 && missing ? [{ value: target, label: t(`${name(target)} (정지됨)`, `${name(target)} (stopped)`) }] : []),
                   ...readable.map(({ config }) => ({ value: config.id, label: config.name })),
                 ]}
               />
             </Field>
-            <Button disabled={busy || !targets.length || !reader} onClick={() => void run()}>
+            <Button disabled={busy || !targets.length || missing > 0 || !reader} onClick={() => void run()}>
               {busy ? t('비교하는 중', 'Comparing') : t('비교 실행', 'Compare')}
             </Button>
           </>
@@ -145,7 +152,9 @@ export function Compare({
         {!running.length ? (
           <Note tone="info">{t('비교하려면 기기를 먼저 실행하세요.', 'Start a device first.')}</Note>
         ) : (
-          mode === 'map' && !targets.length && <Note tone="info">{t('이 맵과 변형 중에 실행 중인 기기가 없습니다. 읽을 기기를 고르거나 기기를 실행하세요.', 'No device of this map or its variants is running. Choose a device or start one.')}</Note>
+          mode === 'map' && (missing > 0 ? (
+            <Note>{t(`고른 기기 중 ${missing}대가 실행 중이 아니거나 이 맵으로 읽을 수 없습니다. 기기를 실행하거나 읽을 기기를 다시 고르세요.`, `${missing} of the chosen devices is not running or cannot be read with this map. Start it or choose again.`)}</Note>
+          ) : !targets.length && <Note tone="info">{t('이 맵과 변형 중에 실행 중인 기기가 없습니다. 읽을 기기를 고르거나 기기를 실행하세요.', 'No device of this map or its variants is running. Choose a device or start one.')}</Note>)
         )}
         {mode === 'file' && (
           <div className="flex max-w-3xl flex-col gap-2">

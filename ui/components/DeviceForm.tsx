@@ -16,7 +16,7 @@ import type { DeviceConfig, Snapshot } from '@/lib/types';
 
 type Value = string | number | boolean | undefined;
 
-export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { initial: DeviceConfig; create: boolean; snapshot: Snapshot | null; onClose: () => void; onSaved: (id: string) => void }) {
+export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { initial: DeviceConfig; create: boolean; snapshot: Snapshot | null; onClose: () => void; onSaved: (device: DeviceConfig) => void }) {
   const { t, language } = usePreferences();
   const protocols = useProtocols();
   const [device, setDevice] = useState(initial);
@@ -68,7 +68,7 @@ export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { in
       const saved = await call<{ device: DeviceConfig }>('save_device', { create, device: next });
       // 시작하지 못한 이유는 엔진이 기기에 남겨 목록에 계속 보인다
       if (create) await call('start_device', { id: saved.device.id }).catch(() => {});
-      onSaved(saved.device.id);
+      onSaved(saved.device);
     } catch (error) {
       setError(explain(error, language));
       setBusy(false);
@@ -151,7 +151,7 @@ export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { in
               />
             </FormRow>
           )}
-          {listens && everyone && <Note>{t('접속 제한이 없어 네트워크의 누구나 값을 읽고 쓸 수 있습니다.', 'Access is not restricted, so anyone on the network can read and write values.')}</Note>}
+          {listens && everyone && <Note>{t('네트워크의 누구나 이 기기에 접속할 수 있습니다. 읽기와 쓰기는 프로토콜과 항목의 쓰기 설정을 따릅니다. 믿을 수 있는 네트워크에서만 여세요.', 'Anyone on the network can connect to this device. What they can read and write depends on the protocol and on the write setting of each point. Use it only on a network you trust.')}</Note>}
         </Group>
         {rest.length > 0 && <Group title={t(`${protocol!.name} 설정`, `${protocol!.name} settings`)}>{rest.map(option)}</Group>}
       </form>

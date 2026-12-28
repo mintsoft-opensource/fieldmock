@@ -29,7 +29,7 @@ export function Variants({
   devices: Device[];
   refresh: () => Promise<void>;
   fail: (error: unknown) => void;
-  onDevices: (id: string | null) => void;
+  onDevices: (id: string) => void;
   onCompare: (ids: string[]) => void;
 }) {
   const { t, language } = usePreferences();
@@ -322,8 +322,9 @@ function Table({ variants, base, devices, onDevice }: { variants: VariantResult[
 }
 
 /** 만든 자리에 결과를 남겨, 실행하지 못한 기기와 다음에 할 일을 바로 볼 수 있게 한다. */
-function Created({ base, variants, devices, onDevices, onCompare }: { base: BaseMap; variants: VariantResult[]; devices: Device[]; onDevices: (id: string | null) => void; onCompare: (ids: string[]) => void }) {
+function Created({ base, variants, devices, onDevices, onCompare }: { base: BaseMap; variants: VariantResult[]; devices: Device[]; onDevices: (id: string) => void; onCompare: (ids: string[]) => void }) {
   const { t } = usePreferences();
+  const first = variants.find((variant) => variant.device)?.device?.id;
   const running = devices.filter((device) => device.running && variants.some((variant) => variant.device?.id === device.config.id)).map((device) => device.config.id);
   return (
     <>
@@ -333,9 +334,11 @@ function Created({ base, variants, devices, onDevices, onCompare }: { base: Base
         <Button disabled={!running.length} onClick={() => onCompare(running)}>
           {t('기준 맵으로 비교', 'Compare with the base map')}
         </Button>
-        <Button variant="outline" onClick={() => onDevices(null)}>
-          {t('기기 보기', 'Open devices')}
-        </Button>
+        {first && (
+          <Button variant="outline" onClick={() => onDevices(first)}>
+            {t('기기 보기', 'Open devices')}
+          </Button>
+        )}
       </div>
     </>
   );

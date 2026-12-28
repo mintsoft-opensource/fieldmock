@@ -28,6 +28,18 @@ export function rootOf(maps: MapSummary[], id: string): string {
   return current;
 }
 
+/** 기준 맵이 바뀌면 변형의 내용도 바뀌므로 상위 맵의 버전까지 잇는다 */
+export function revisionOf(maps: MapSummary[], id: string | null): string {
+  const chain: string[] = [];
+  let map = maps.find((map) => map.id === id);
+  while (map && chain.length < 50) {
+    chain.push(map.rev);
+    const base = map.base;
+    map = maps.find((other) => other.id === base);
+  }
+  return chain.join();
+}
+
 export const firstReady = (protocols: Protocol[], family: string) => {
   const own = protocols.filter((protocol) => protocol.family === family);
   return own.find((protocol) => protocol.ready) ?? own[0];
