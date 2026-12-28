@@ -8,7 +8,7 @@ use crate::bank::Bank;
 
 /// 응답 하나에 담는 데이터의 최대 길이
 const MAX_REPLY: usize = 1024 * 1024;
-const MAX_HANDLES: usize = 65536;
+const MAX_HANDLES: usize = 8192;
 
 const UNKNOWN_COMMAND: u32 = 8;
 const NOT_SUPPORTED: u32 = 0x701;

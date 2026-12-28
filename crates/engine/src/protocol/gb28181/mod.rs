@@ -20,6 +20,8 @@ mod xml;
 
 use sip::{Message, Parsed};
 
+/// 플랫폼의 확인을 기다리는 메시지 수
+const MAX_PENDING: usize = 64;
 const TICK: Duration = Duration::from_millis(100);
 /// 요청에 답을 기다리는 시간. UDP 는 그동안 간격을 늘리며 다시 보낸다.
 const ANSWER: Duration = Duration::from_secs(10);
@@ -601,7 +603,7 @@ impl<'a> Session<'a> {
         self.link.send(&reply).await.map_err(lost)?;
         self.log(bytes, Some(&reply), summary, None);
         match body {
-            Some((body, summary)) if !repeated => self.message(&body, What::Other, summary).await,
+            Some((body, summary)) if !repeated && self.pending.len() < MAX_PENDING => self.message(&body, What::Other, summary).await,
             _ => Ok(()),
         }
     }

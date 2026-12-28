@@ -138,6 +138,8 @@ export function Variants({
   const areaOptions = AREAS.map((area) => ({ value: area, label: area }));
   const variants = preview?.variants ?? [];
   const broken = variants.filter((variant) => variant.error || variant.issues.length).length;
+  // 풀 수 없는 조합은 저장하지 않는다
+  const makable = variants.filter((variant) => !variant.error).length;
   const fresh = preview?.key === key;
 
   return (
@@ -221,7 +223,7 @@ export function Variants({
           {variants.length > 0 ? (
             <>
               <h2 className="text-sm font-semibold">
-                {t(`만들 변형 ${variants.length}개`, `${variants.length} variant(s) to create`)}
+                {t(`만들 변형 ${makable}개`, `${makable} variant(s) to create`)}
                 {broken > 0 && <span className="text-destructive"> · {t(`${broken}개는 문제가 있어 실행되지 않습니다`, `${broken} have problems and will not run`)}</span>}
               </h2>
               <Table variants={variants} base={base} />
@@ -253,8 +255,8 @@ export function Variants({
           </label>
         )}
         {!batch && protocol && <span className="text-xs text-muted-foreground">{t('이 프로토콜은 기기마다 접속 설정이 필요해 기기 화면에서 추가해야 합니다', 'This protocol needs settings for each device, so add them in the device view')}</span>}
-        <Button className="ml-auto" disabled={busy || !fresh || !variants.length || unsaved} onClick={() => void create()}>
-          {!variants.length ? t('변형 만들기', 'Create variants') : run ? t(`변형 ${variants.length}개 만들고 실행`, `Create and start ${variants.length}`) : t(`변형 ${variants.length}개 만들기`, `Create ${variants.length}`)}
+        <Button className="ml-auto" disabled={busy || !fresh || !makable || unsaved} onClick={() => void create()}>
+          {!makable ? t('변형 만들기', 'Create variants') : run ? t(`변형 ${makable}개 만들고 실행`, `Create and start ${makable}`) : t(`변형 ${makable}개 만들기`, `Create ${makable}`)}
         </Button>
       </div>
     </div>
@@ -308,7 +310,7 @@ function Table({ variants, base, devices, onDevice }: { variants: VariantResult[
                         {device.note && <span className="block text-xs text-destructive">{explain(device.note, language)}</span>}
                       </>
                     ) : (
-                      <span className="text-xs text-muted-foreground">{t('맵만 만듦', 'Map only')}</span>
+                      <span className="text-xs text-muted-foreground">{error ? t('만들지 않음', 'Not created') : t('맵만 만듦', 'Map only')}</span>
                     )}
                   </td>
                 )}
@@ -325,10 +327,11 @@ function Table({ variants, base, devices, onDevice }: { variants: VariantResult[
 function Created({ base, variants, devices, onDevices, onCompare }: { base: BaseMap; variants: VariantResult[]; devices: Device[]; onDevices: (id: string) => void; onCompare: (ids: string[]) => void }) {
   const { t } = usePreferences();
   const first = variants.find((variant) => variant.device)?.device?.id;
+  const made = variants.filter((variant) => !variant.error).length;
   const running = devices.filter((device) => device.running && variants.some((variant) => variant.device?.id === device.config.id)).map((device) => device.config.id);
   return (
     <>
-      <h2 className="text-sm font-semibold">{t(`변형 ${variants.length}개를 만들었습니다. 실행 중인 기기 ${running.length}대`, `Created ${variants.length} variant(s), ${running.length} device(s) running`)}</h2>
+      <h2 className="text-sm font-semibold">{t(`변형 ${made}개를 만들었습니다. 실행 중인 기기 ${running.length}대`, `Created ${made} variant(s), ${running.length} device(s) running`)}</h2>
       <Table variants={variants} base={base} devices={devices} onDevice={onDevices} />
       <div className="flex flex-wrap gap-2">
         <Button disabled={!running.length} onClick={() => onCompare(running)}>

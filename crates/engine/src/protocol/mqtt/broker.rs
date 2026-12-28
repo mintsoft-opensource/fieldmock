@@ -19,7 +19,7 @@ const MAX_QUEUED: usize = 4 * 1024 * 1024;
 /// 바깥 클라이언트가 남길 수 있는 보존 메시지의 전체 바이트
 const MAX_RETAINED: usize = 2 * 1024 * 1024;
 /// 접속 하나가 등록할 수 있는 구독 필터의 전체 바이트와, 와일드카드가 든 필터의 개수
-const MAX_FILTERS: usize = 2 * 1024 * 1024;
+const MAX_FILTERS: usize = 512 * 1024;
 const MAX_WILDCARDS: usize = 200;
 /// 확인을 기다리는 QoS 1 메시지 수
 const MAX_INFLIGHT: usize = 1000;
@@ -239,7 +239,7 @@ impl Broker {
         };
         let (connect, public) = match codec::parse_connect(&first) {
             Ok(parsed) => parsed,
-            Err(Refusal::Code(code)) => return self.refuse(&mut writer, &peer, &first.bytes, code).await,
+            Err(Refusal::Code(code)) => return self.refuse(&mut writer, &peer, codec::greeting(&first), code).await,
             Err(Refusal::Malformed) => {
                 self.log(&peer, &[], None, "not a CONNECT packet".into(), Some("malformed"));
                 return Ok(());
@@ -375,7 +375,8 @@ impl Broker {
                     if self.handle(&packet, id, outbox, peer).is_none() {
                         self.log(
                             peer,
-                            &packet.bytes,
+                            // 두 번째 CONNECT 에는 비밀번호가 들어 있을 수 있다
+                            if packet.kind() == codec::CONNECT { &[] } else { &packet.bytes },
                             None,
                             "unreadable or unsupported packet".into(),
                             Some("malformed"),

@@ -505,6 +505,14 @@ pub fn list() -> Vec<Json> {
 /// 기기 설정의 `options` 가 프로토콜이 아는 칸과 맞는지 본다.
 pub fn check_options(device: &DeviceConfig) -> Result<(), String> {
     let (_, meta) = get(&device.protocol)?;
+    if let Some(unit) = &meta.unit
+        && !(unit.min..=unit.max).contains(&device.unit_id)
+    {
+        return Err(format!(
+            "{}: {} is outside {} to {}",
+            unit.label, device.unit_id, unit.min, unit.max
+        ));
+    }
     for (key, value) in &device.options {
         if key == "transport" {
             continue;
@@ -523,6 +531,10 @@ pub fn check_options(device: &DeviceConfig) -> Result<(), String> {
             }
             FieldKind::Select if !field.choices.contains(&text.as_str()) => {
                 return Err(format!("{}: choose one of {}", field.label, field.choices.join(", ")));
+            }
+            // 숫자로 두면 앞의 0 이 사라지고, 읽는 쪽은 값이 없다고 본다
+            FieldKind::Text if !value.is_string() => {
+                return Err(format!("{}: put {text} in quotes", field.label));
             }
             FieldKind::Flag if !matches!(text.as_str(), "true" | "false") => {
                 return Err(format!("{}: \"{text}\" is not a true/false value", field.label));
@@ -580,6 +592,11 @@ pub fn shift(family_name: &str, at: &str, by: i64) -> Option<String> {
     family(family_name)?.0.shift(at, by)
 }
 
+/// 같은 객체를 다르게 적은 주소(`ai:01`, `AI:1`)를 한 가지 글자로 바꾼다
+pub fn canonical(family_name: &str, at: &str) -> String {
+    shift(family_name, at.trim(), 0).unwrap_or_else(|| at.trim().into())
+}
+
 /// 항목마다 값 저장소의 자리를 정한다. 주소가 없거나 읽을 수 없는 항목도 값은 가질 수 있게 태그 자리를 준다.
 pub fn layout(map: &Map) -> Vec<Slot> {
     let protocol = family(&map.family).map(|(protocol, _)| protocol);
@@ -626,7 +643,7 @@ pub fn check(map: &Map) -> Vec<Issue> {
                 placed.push((row, point, slot));
             }
             Ok(None) => {
-                if !tags.insert(point.at.trim()) {
+                if !tags.insert(canonical(&map.family, &point.at)) {
                     let message = format!("{}: the address {} is used more than once", point.name, point.at.trim());
                     issues.push(issue("overlap", vec![row], &point.at, message));
                 }
@@ -653,6 +670,17 @@ pub fn check(map: &Map) -> Vec<Issue> {
         }
     }
     issues
+}
+
+/// 상대가 보낸 긴 경로나 토픽이 로그에 그대로 쌓이지 않게 한다
+fn shorten(mut summary: String) -> String {
+    const MAX: usize = 300;
+    if let Some((end, _)) = summary.char_indices().nth(MAX) {
+        summary.truncate(end);
+        summary.push('…');
+        summary.shrink_to_fit();
+    }
+    summary
 }
 
 /// 프레임 로그 한 줄에 넣을 내용
@@ -730,7 +758,7 @@ impl Context {
             device: record.device,
             request: hex(record.request),
             response: record.response.map(hex),
-            summary: record.summary,
+            summary: shorten(record.summary),
             exception: record.exception,
             problem: record.problem,
         });

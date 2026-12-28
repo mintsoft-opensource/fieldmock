@@ -260,7 +260,8 @@ fn handle(bank: &Bank, request: &Frame, tariffs: u8, now: Moment) -> Frame {
 /// 가진 단위만 모은다. 하나도 없거나, 요청이 잘못됐거나, 한 프레임에 담을 수 없으면 `None`.
 fn class_one(bank: &Bank, marks: &[u8], tariffs: u8, now: Moment) -> Option<Vec<u8>> {
     let (marks, rest) = marks.as_chunks::<4>();
-    if !rest.is_empty() {
+    // 측정점 2040개를 한 번에 묻는 요청(255개)까지는 받는다. 엔진을 잠근 채 도는 일이라 상한이 있어야 한다
+    if !rest.is_empty() || marks.len() > 256 {
         return None;
     }
     let index = data::index(bank);

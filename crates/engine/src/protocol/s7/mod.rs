@@ -189,7 +189,9 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
                 });
                 stream.write_all(&reply).await?;
             }
-            ([2, 0xf0, mark, data @ ..], Some(limit)) if pending.len() + data.len() <= MAX_FRAME => {
+            ([2, 0xf0, mark, data @ ..], Some(limit))
+                if pending.len() + data.len() <= MAX_FRAME && (mark & 0x80 != 0 || !data.is_empty()) =>
+            {
                 pending.extend(data);
                 if mark & 0x80 == 0 {
                     continue;

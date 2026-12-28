@@ -470,9 +470,15 @@ fn split(part: &[u8]) -> Option<((u16, u16, u16), [i32; 5])> {
     Some((function, args))
 }
 
+/// 요청 하나에 담을 수 있는 하위 요청 수
+const MAX_PARTS: usize = 64;
+
 /// 읽기 요청의 하위 요청을 가른다. 길이는 자기 자신 2바이트를 포함한다.
 fn parts(data: &[u8]) -> Option<Vec<&[u8]>> {
     let count = usize::from(word(data, 0)?);
+    if count > MAX_PARTS {
+        return None;
+    }
     let mut rest = data.get(2..)?;
     let mut parts = Vec::new();
     for _ in 0..count {
@@ -493,8 +499,11 @@ fn answer(memory: &Memory, parts: &[&[u8]]) -> Answer {
     let mut data = (parts.len() as u16).to_be_bytes().to_vec();
     let mut names = Vec::new();
     let mut error = None;
+    let mut full = false;
     for part in parts {
         let result = match split(part) {
+            // 응답이 이미 넘쳤으면 엔진을 잠근 채 더 계산하지 않는다
+            _ if full => Err(BAD_LENGTH),
             Some((function, args)) => {
                 if names.len() < 8 {
                     names.push(describe(function, args));
@@ -505,6 +514,7 @@ fn answer(memory: &Memory, parts: &[&[u8]]) -> Answer {
         };
         let result = result.and_then(|payload| {
             if data.len() + payload.len() > MAX_REPLY {
+                full = true;
                 Err(BAD_LENGTH)
             } else {
                 Ok(payload)

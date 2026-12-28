@@ -123,6 +123,13 @@ pub enum Refusal {
     Malformed,
 }
 
+/// CONNECT 의 프로토콜 이름과 버전까지. 그 뒤에는 비밀번호가 있을 수 있다.
+pub fn greeting(packet: &Packet) -> &[u8] {
+    let mut fields = Fields(packet.body());
+    let _ = (fields.bytes(), fields.u8());
+    packet.bytes.get(..packet.bytes.len() - fields.0.len()).unwrap_or_default()
+}
+
 /// 접속 요청과, 로그에 남겨도 되는 길이(사용자 이름과 비밀번호 앞까지)
 pub fn parse_connect(packet: &Packet) -> std::result::Result<(Connect, usize), Refusal> {
     let mut fields = Fields(packet.body());

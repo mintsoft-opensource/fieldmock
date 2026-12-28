@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use fieldmock_core::compare::differences;
 use fieldmock_core::import::{self, Options};
-use fieldmock_core::validate::Issue;
 use fieldmock_core::variant::{Op, apply_with, combine_with, variant_id};
 use fieldmock_core::{Map, MapDoc, Value, Variant, valid_id};
 use serde::Deserialize;
@@ -250,6 +249,23 @@ struct Variants {
 }
 
 /// 변형에서 가장 많이 달라진 항목. 화면이 'D100 → D101' 처럼 보여 준다.
+/// 도구는 이 컴퓨터 밖에 닿는 기기를 만들 수 없다
+fn allowed(device: &DeviceConfig, origin: Origin) -> Result<(), String> {
+    if origin != Origin::Tool {
+        return Ok(());
+    }
+    if !device.host.is_loopback() {
+        return Err("only the FieldMock app can open a device to the network. Ask the user to change it in the device settings".into());
+    }
+    if !protocol::seat(device)?.key.endpoint.is_local() {
+        return Err(
+            "only the FieldMock app can attach a device to a serial port, a network interface or another computer. Ask the user to add it in the app"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 fn example(base: &Map, variant: &Map) -> Option<Json> {
     let changed = base
         .points
@@ -360,7 +376,7 @@ impl Engine {
             "save_map" => self.save_map(params(value)?, origin),
             "delete_map" => self.delete_map(&params::<ById>(value)?.id, origin),
             "set_dirty" => self.set_dirty(value, origin),
-            "create_variants" => self.create_variants(params(value)?).await,
+            "create_variants" => self.create_variants(params(value)?, origin).await,
             "import_csv" => import_csv(value),
             "save_device" => self.save_device(params(value)?, origin).await,
             "delete_device" => self.delete_device(&params::<ById>(value)?.id, origin).await,
@@ -506,7 +522,7 @@ impl Engine {
         Ok(Json::Null)
     }
 
-    async fn create_variants(&self, request: Variants) -> Result<Json, String> {
+    async fn create_variants(&self, request: Variants, origin: Origin) -> Result<Json, String> {
         let mut created = Vec::new();
         let mut to_start = Vec::new();
         {
@@ -525,14 +541,24 @@ impl Engine {
                 ),
                 None => None,
             };
+            if let Some(meta) = wanted_protocol
+                && meta.family != base.family
+            {
+                return Err(wrong_family(&base, meta));
+            }
+            let (first_unit, last_unit) = wanted_protocol
+                .and_then(|meta| meta.unit.as_ref())
+                .map_or((1, 247), |unit| (unit.min.max(1), unit.max.min(247)));
             let mut devices = state.devices.clone();
-            let mut unit = request.devices.as_ref().and_then(|devices| devices.first_unit).unwrap_or(1);
-            let mut docs = Vec::new();
+            let mut unit = request
+                .devices
+                .as_ref()
+                .and_then(|devices| devices.first_unit)
+                .unwrap_or(first_unit);
+            let mut docs: Vec<(MapDoc, bool)> = Vec::new();
             for combo in combos {
                 let id = variant_id(&request.base, &combo.label, |id| {
-                    state.maps.contains_key(id)
-                        || state.files.map_exists(id)
-                        || docs.iter().any(|(doc, _): &(MapDoc, Vec<Issue>)| doc.id() == id)
+                    state.maps.contains_key(id) || state.files.map_exists(id) || docs.iter().any(|(doc, _)| doc.id() == id)
                 });
                 let name = format!("{} {}", base.name, combo.label);
                 let doc = MapDoc::Variant(Variant {
@@ -559,7 +585,7 @@ impl Engine {
                         while used(unit) {
                             unit = unit
                                 .checked_add(1)
-                                .filter(|unit| *unit <= 247)
+                                .filter(|unit| *unit <= last_unit)
                                 .ok_or("there are not enough free unit ids on this port")?;
                         }
                     } else {
@@ -571,12 +597,15 @@ impl Engine {
                         "id": free_id(&devices, &id), "name": name, "map": id, "protocol": meta.id, "port": port, "unitId": unit,
                         "host": devices.iter().find(|device| device.port == port).map_or("127.0.0.1".into(), |device| device.host.to_string()),
                     }))?;
+                    protocol::check_options(&config)?;
+                    allowed(&config, origin)?;
                     device = Some(config.clone());
                     devices.push(config);
                 }
-                created
-                    .push(json!({"id": id, "label": combo.label, "issues": issues, "error": error, "device": device, "example": example}));
-                docs.push((doc, issues));
+                created.push(
+                    json!({"id": id, "label": combo.label, "issues": issues, "error": error.clone(), "device": device, "example": example}),
+                );
+                docs.push((doc, error.is_some()));
             }
             if devices.len() > MAX_DEVICES {
                 return Err(format!("a workspace holds up to {MAX_DEVICES} devices"));
@@ -590,7 +619,8 @@ impl Engine {
                 }
                 state.store_devices(devices)?;
             }
-            for (doc, _) in docs {
+            // 풀 수 없는 변형은 이유만 알리고 파일로 남기지 않는다
+            for (doc, _) in docs.into_iter().filter(|(_, broken)| !broken) {
                 let entry = state.files.save_map(&doc)?;
                 let path = state.files.map_path(doc.id());
                 state.wrote(path);
@@ -623,15 +653,7 @@ impl Engine {
         }
         let (_, meta) = protocol::get(&device.protocol)?;
         protocol::check_options(&device)?;
-        if origin == Origin::Tool && !device.host.is_loopback() {
-            return Err("only the FieldMock app can open a device to the network. Ask the user to change it in the device settings".into());
-        }
-        if origin == Origin::Tool && !protocol::seat(&device)?.key.endpoint.is_local() {
-            return Err(
-                "only the FieldMock app can attach a device to a serial port, a network interface or another computer. Ask the user to add it in the app"
-                    .into(),
-            );
-        }
+        allowed(&device, origin)?;
         let restart: Vec<String> = {
             let mut state = self.shared.state();
             state.sync();
@@ -738,6 +760,7 @@ impl Engine {
                 return Ok(());
             }
             let (starter, meta) = protocol::get(&device.protocol)?;
+            protocol::check_options(device)?;
             let seat = protocol::seat(device)?;
             let running = |other: &&DeviceConfig| other.id != id && state.banks.contains_key(&other.id);
             for other in state.devices.iter().filter(running) {

@@ -82,6 +82,8 @@ struct Observer {
     shown: Vec<u8>,
     sent: Instant,
     waiting: Option<Waiting>,
+    /// 알림에 한 번이라도 답했는지. 답한 적 없는 주소는 위조됐을 수 있어 조금만 보낸다
+    confirmed: bool,
 }
 
 /// 확인을 기다리는 알림
@@ -181,6 +183,12 @@ impl Server {
             self.observers
                 .retain(|observer| observer.peer != peer || observer.token != request.token);
             let watch = request.number(OBSERVE) == Some(0) && reply.code == code(2, 5) && path != DISCOVERY;
+            if watch
+                && self.observers.len() >= MAX_OBSERVERS
+                && let Some(silent) = self.observers.iter().position(|observer| !observer.confirmed)
+            {
+                self.observers.remove(silent);
+            }
             if watch && self.observers.len() < MAX_OBSERVERS {
                 options.push((OBSERVE, uint(1)));
                 self.observers.push(Observer {
@@ -192,6 +200,7 @@ impl Server {
                     shown: reply.body.clone(),
                     sent: Instant::now(),
                     waiting: None,
+                    confirmed: false,
                 });
             }
         }
@@ -255,6 +264,7 @@ impl Server {
             self.observers.retain(|observer| !ours(observer));
         } else if let Some(observer) = self.observers.iter_mut().find(|observer| ours(observer)) {
             observer.waiting = None;
+            observer.confirmed = true;
         }
     }
 
@@ -264,7 +274,7 @@ impl Server {
         for mut observer in std::mem::take(&mut self.observers) {
             if let Some(waiting) = &mut observer.waiting {
                 if now >= waiting.due {
-                    if waiting.tries == MAX_RETRANSMIT {
+                    if waiting.tries == if observer.confirmed { MAX_RETRANSMIT } else { 1 } {
                         continue;
                     }
                     waiting.tries += 1;

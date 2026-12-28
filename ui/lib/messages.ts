@@ -65,6 +65,8 @@ const ERRORS: [RegExp, string][] = [
   [/^(.+) needs the address of the server to connect to$/, '$1: 접속할 서버를 적으세요'],
   [/^cannot open serial port (.+?): (.+)$/, '직렬 포트 $1 을(를) 열 수 없습니다: $2'],
   [/^(.+): "(.*)" is not a number$/, '$1: $2 은(는) 숫자가 아닙니다'],
+  [/^(.+): put (.+) in quotes$/, '$1: $2 을(를) 따옴표로 감싸 글자로 적으세요'],
+  [/^(.+): choose one of (.+)$/, '$1: $2 중에서 고르세요'],
   [/^(.+): (.+) is outside (.+) to (.+)$/, '$1: $3~$4 사이여야 합니다 (지금 $2)'],
   [/^(.+) already uses (?:udp )?([\d.:[\]a-f]+)$/, '$1 이(가) $2 를 이미 쓰고 있습니다'],
   [/^(.+) already uses serial port (.+)$/, '$1 이(가) 직렬 포트 $2 를 이미 쓰고 있습니다'],

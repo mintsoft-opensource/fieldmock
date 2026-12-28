@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use fieldmock_core::codec::decode;
+use fieldmock_core::codec::{decode, decode_with};
 use fieldmock_core::compare::{Cause, differences, guess, same};
 use fieldmock_core::{Point, Value};
 use serde::{Deserialize, Serialize};
@@ -192,11 +192,19 @@ impl Engine {
                 } else {
                     self.peek(&device.id, &reader, point)
                 };
-                let actual = result.as_ref().ok().map(|words| decode(&reader, point, words));
+                // 태그형 주소는 값으로 오가므로 읽는 쪽의 바이트 순서가 결과를 바꾸지 않는다
+                let tag = (!wire && is_tag(&reader.family, point)).then(|| tagged(&map, point)).flatten();
+                let actual = result.as_ref().ok().map(|words| match tag {
+                    Some(real) => decode_with(point, map.order_of(real), words),
+                    None => decode(&reader, point, words),
+                });
                 row.actual = actual.as_ref().map(Value::to_string);
                 if let Some((real, expected)) = real {
                     row.expected = Some(expected.to_string());
                     row.causes = differences(&reader, point, &map, real);
+                    if tag.is_some() {
+                        row.causes.retain(|cause| cause.kind != "order");
+                    }
                     row.certain = true;
                     if let Some(actual) = &actual {
                         row.status = if same(real, expected, actual, None) {
@@ -256,12 +264,7 @@ impl Engine {
         let located = protocol::family(&reader.family).and_then(|(family, _)| family.locate(point).ok());
         let words = match located {
             Some(Some(slot)) => bank.words_for(point, slot),
-            Some(None) => bank
-                .map
-                .points
-                .iter()
-                .find(|real| real.at.trim() == point.at.trim())
-                .and_then(|real| bank.window(real, 0)),
+            Some(None) => tagged(&bank.map, point).and_then(|real| bank.window(real, 0)),
             None => None,
         };
         words.ok_or(Failure::Unmapped)
@@ -384,4 +387,14 @@ fn reachable(address: SocketAddr) -> SocketAddr {
         ip => ip,
     };
     SocketAddr::new(ip, address.port())
+}
+
+fn is_tag(family: &str, point: &Point) -> bool {
+    protocol::family(family).is_some_and(|(family, _)| matches!(family.locate(point), Ok(None)))
+}
+
+/// 기기의 맵에서 같은 주소를 쓰는 항목
+fn tagged<'a>(map: &'a fieldmock_core::Map, point: &Point) -> Option<&'a Point> {
+    let at = protocol::canonical(&map.family, &point.at);
+    map.points.iter().find(|real| protocol::canonical(&map.family, &real.at) == at)
 }
