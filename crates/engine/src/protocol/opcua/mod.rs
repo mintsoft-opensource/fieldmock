@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use fieldmock_core::Point;
+use fieldmock_core::{Point, Value};
 use opcua::server::node_manager::memory::{CoreNodeManagerBuilder, InMemoryNodeManagerBuilder};
 use opcua::server::{ANONYMOUS_USER_TOKEN_ID, Server, ServerBuilder, ServerEndpoint, ServerHandle};
 use opcua::types::{Identifier, NodeId};
@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use super::{Context, Endpoint, Meta, Protocol, Starting, Support, transport};
-use crate::bank::Slot;
+use crate::bank::{Bank, Slot};
 use nodes::{Manager, Nodes, Space};
 
 mod nodes;
@@ -71,6 +71,23 @@ fn node_id(at: &str) -> Result<NodeId, String> {
         return Err(format!("the namespace index must be 1 to {MAX_NAMESPACE}"));
     }
     Ok(id)
+}
+
+/// 배율과 오프셋을 적용하기 전의 값
+pub(super) fn raw_value(bank: &Bank, point: &Point) -> Value {
+    bank.value(&Point {
+        scale: 1.0,
+        offset: 0.0,
+        ..point.clone()
+    })
+}
+
+/// `raw_value` 의 반대. `Bank::set` 에 넘길 실제 값을 만든다.
+pub(super) fn physical(point: &Point, raw: Value) -> Value {
+    match raw.as_f64() {
+        Some(number) if point.is_scaled() && point.data_type.is_numeric() => Value::Float(number * point.scale + point.offset),
+        _ => raw,
+    }
 }
 
 /// `127.0.0.1` 의 임시 포트에서 도는 라이브러리 서버. 버리면 멈춘다.

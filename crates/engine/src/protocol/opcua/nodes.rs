@@ -17,7 +17,7 @@ use opcua::types::{
     TimestampsToReturn, Variant,
 };
 
-use super::{APPLICATION_URI, MAX_NAMESPACE, node_id};
+use super::{APPLICATION_URI, MAX_NAMESPACE, node_id, physical, raw_value};
 use crate::bank::{Bank, Fault};
 use crate::protocol::Context;
 
@@ -380,11 +380,7 @@ fn data_type(kind: DataType) -> DataTypeId {
 
 /// 배율을 적용하기 전의 값을 항목의 타입으로
 fn raw(bank: &Bank, point: &Point) -> Variant {
-    let value = bank.value(&Point {
-        scale: 1.0,
-        offset: 0.0,
-        ..point.clone()
-    });
+    let value = raw_value(bank, point);
     let whole = value.as_i128().unwrap_or(0);
     let real = value.as_f64().unwrap_or(0.0);
     match point.data_type {
@@ -423,8 +419,5 @@ fn from_variant(value: &Variant, point: &Point) -> Option<Value> {
     if kind != point.data_type {
         return None;
     }
-    Some(match value.as_f64() {
-        Some(number) if point.is_scaled() && kind.is_numeric() => Value::Float(number * point.scale + point.offset),
-        _ => value,
-    })
+    Some(physical(point, value))
 }
