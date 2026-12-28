@@ -24,9 +24,14 @@ pub fn field() -> Field {
 }
 
 pub fn now(device: &DeviceConfig) -> Moment {
+    before(device, Duration::ZERO)
+}
+
+/// 지금보다 `ago` 만큼 앞선 시각
+pub fn before(device: &DeviceConfig, ago: Duration) -> Moment {
     let hours = device.number("utcOffset").unwrap_or(8.0).clamp(-12.0, 14.0);
     let utc = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    at(utc, (hours * 3600.0) as i64)
+    at(utc.saturating_sub(ago), (hours * 3600.0) as i64)
 }
 
 /// 1970년부터 흐른 시간을 달력으로 바꾼다 (그레고리력, 3월 1일에 시작하는 해로 센다).
