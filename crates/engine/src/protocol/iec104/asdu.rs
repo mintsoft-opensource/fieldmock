@@ -125,8 +125,8 @@ pub fn shift(at: &str, by: i64) -> Option<String> {
     Some(format!("{}:{address}", kind.name))
 }
 
-/// 배율을 적용하기 전의 값. 통신으로는 이 값이 나간다.
-fn raw(bank: &Bank, point: &Point) -> Value {
+/// 배율을 적용하기 전의 값. 통신으로는 이 값이 나간다. BACnet 과 DNP3 도 함께 쓴다.
+pub fn raw(bank: &Bank, point: &Point) -> Value {
     if !point.is_scaled() {
         return bank.value(point);
     }
@@ -135,6 +135,16 @@ fn raw(bank: &Bank, point: &Point) -> Value {
         offset: 0.0,
         ..point.clone()
     })
+}
+
+/// 통신으로 받은 값에 배율을 적용한다.
+pub fn physical(point: &Point, raw: f64) -> Value {
+    Value::Float(raw * point.scale + point.offset)
+}
+
+/// f32 를 그대로 넓히면 12.4 가 12.399999618… 이 되므로 가장 짧은 십진 표기를 거친다.
+pub fn widen(number: f32) -> f64 {
+    number.to_string().parse().unwrap_or(f64::from(number))
 }
 
 fn clamp(number: f64) -> (i16, u8) {
@@ -409,11 +419,10 @@ fn commanded(shape: Shape, point: &Point, element: &[u8]) -> Option<Value> {
         }
         (Shape::Normalized, &[low, high, _]) if !point.data_type.is_integer() => f64::from(i16::from_le_bytes([low, high])) / 32768.0,
         (Shape::Normalized | Shape::Scaled, &[low, high, _]) => f64::from(i16::from_le_bytes([low, high])),
-        // f32 를 f64 로 넓히면 12.4 가 12.399999618… 이 되므로 가장 짧은 십진 표기를 거친다
-        (Shape::Float, &[a, b, c, d, _]) => f32::from_le_bytes([a, b, c, d]).to_string().parse().ok()?,
+        (Shape::Float, &[a, b, c, d, _]) => widen(f32::from_le_bytes([a, b, c, d])),
         _ => return None,
     };
-    Some(Value::Float(number * point.scale + point.offset)).filter(|value| value.as_f64().is_some_and(f64::is_finite))
+    number.is_finite().then(|| physical(point, number))
 }
 
 /// 명령과 주소가 같은 감시 항목이 있으면 같은 값으로 바꾸고 귀환 정보로 보낸다.

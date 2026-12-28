@@ -14,6 +14,8 @@ use crate::workspace::DeviceConfig;
 mod asdu;
 mod link;
 
+pub(super) use asdu::{physical, raw, widen};
+
 use link::{Broken, Input, Limits, Link};
 
 /// 값이 바뀌었는지 보는 간격
