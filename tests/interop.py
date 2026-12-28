@@ -1,5 +1,6 @@
 """Reads FieldMock with pymodbus and the official MCP client, so our own client is not the only judge.
 
+cargo build -p fieldmock-cli
 uv run --no-project --with pymodbus --with mcp python tests/interop.py target/debug/fieldmock
 """
 
