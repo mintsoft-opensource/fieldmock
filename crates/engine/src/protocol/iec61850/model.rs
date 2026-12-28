@@ -276,7 +276,7 @@ impl Kind {
                 let whole = u64::from_be_bytes(bytes);
                 let (seconds, fraction) = (whole >> 32, whole >> 8 & 0xff_ffff);
                 Some(Value::Uint(if millis {
-                    seconds * 1000 + (fraction * 1000 >> 24)
+                    seconds * 1000 + ((fraction * 1000) >> 24)
                 } else {
                     seconds
                 }))
