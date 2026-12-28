@@ -36,7 +36,7 @@ export function Variants({
   const protocol = protocols.find((protocol) => protocol.id === chosen) ?? protocols[0];
   const [shifts, setShifts] = useState('1');
   const [area, setArea] = useState<Area | ''>('');
-  const [orders, setOrders] = useState<Order[]>(['CDAB']);
+  const [orders, setOrders] = useState<Order[]>(base?.order === 'CDAB' ? ['ABCD'] : ['CDAB']);
   const [swap16, setSwap16] = useState(false);
   const [scales, setScales] = useState('');
   const [from, setFrom] = useState<DataType | ''>('');

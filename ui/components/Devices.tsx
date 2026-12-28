@@ -103,8 +103,8 @@ export function Devices({
                       </span>
                     </span>
                     <span className="block truncate font-mono text-xs text-muted-foreground">
-                      {protocol?.name ?? config.protocol} · {String(place)}
-                      {protocol?.unit && ` · ${protocol.unit.label.toLowerCase()} ${config.unitId}`} · {config.map}
+                      {String(place)}
+                      {protocol?.unit && ` · ${term(protocol.unit.label, language)} ${config.unitId}`} · {protocol?.name ?? config.protocol} · {config.map}
                     </span>
                     {device.note && <span className="block text-xs text-destructive">{explain(device.note, language)}</span>}
                   </button>
@@ -220,7 +220,7 @@ function DeviceDialog({ editing, snapshot, onClose, onSaved }: { editing: { devi
   const portOk = !listens || (Number.isInteger(port) && port > 0 && port < 65536);
   const unitOk = !unit || (text.unit.trim() !== '' && Number.isInteger(unitId) && unitId >= unit.min && unitId <= unit.max);
   const everyone = device.host !== '127.0.0.1' && device.host !== '::1';
-  const fields = (protocol?.fields ?? []).filter((field) => (SERIAL_KEYS.includes(field.key) ? transport === 'serial' : field.key === 'target' ? transport === 'client' : true));
+  const fields = (protocol?.fields ?? []).filter((field) => (field.key === 'transport' ? false : SERIAL_KEYS.includes(field.key) ? transport === 'serial' : field.key === 'target' ? transport === 'client' : true));
   const save = async () => {
     try {
       const id = editing.create ? slug(device.name, (id) => !!snapshot?.devices.some((other) => other.config.id === id), 'device') : device.id;

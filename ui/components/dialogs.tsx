@@ -36,7 +36,7 @@ function FamilyField({ value, onChange, className }: { value: string; onChange: 
       {blocked.length > 0 && (
         <details className="mt-1.5 text-xs text-muted-foreground">
           <summary className="cursor-pointer">{t(`지원하지 않는 ${blocked.length}개와 이유`, `${blocked.length} not supported, and why`)}</summary>
-          <ul className="mt-1 flex flex-col gap-1">
+          <ul className="mt-1 flex max-h-40 flex-col gap-1 overflow-y-auto">
             {blocked.map((protocol) => (
               <li key={protocol.id}>
                 <span className="text-foreground">{protocol.name}</span>: {protocolNote(protocol, language)}
@@ -76,7 +76,7 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t('새 맵', 'New map')}</DialogTitle>
         </DialogHeader>
