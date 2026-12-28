@@ -17,6 +17,8 @@ const ISSUES: Record<string, string> = {
   source: '값 생성 설정에서 최소는 최대 이하, 주기와 변화량은 0보다 커야 합니다',
   sourceRange: '만들 값이 이 타입의 범위를 벗어납니다',
   overlap: '주소가 겹칩니다',
+  at: '주소를 읽을 수 없습니다',
+  family: '이 주소 체계를 쓰는 프로토콜이 없습니다',
 };
 
 const ERRORS: [RegExp, string][] = [
@@ -56,14 +58,20 @@ const ERRORS: [RegExp, string][] = [
   [/^cannot read scale "(.*)"$/, '배율 "$1" 을(를) 읽을 수 없습니다'],
   [/^(.*: )?the base map has no point named (.+)$/, '기준 맵에 $2 항목이 없습니다'],
   [/^(.*: )?(.+) would move to address (-?\d+)$/, '$2 의 주소가 $3 이 되어 범위를 벗어납니다'],
+  [/^(.+) cannot be simulated: .*$/, '$1 은(는) 만들 수 없습니다'],
+  [/^(.+) has no option named (.+)$/, '$1 에는 $2 설정이 없습니다'],
+  [/^(.+) needs a value for (.+)$/, '$1 에 필요한 설정이 비어 있습니다: $2'],
+  [/^(.+) needs a serial port$/, '$1: 직렬 포트를 적으세요'],
+  [/^(.+) needs the address of the server to connect to$/, '$1: 접속할 서버를 적으세요'],
+  [/^cannot open serial port (.+?): (.+)$/, '직렬 포트 $1 을(를) 열 수 없습니다: $2'],
+  [/^(.+): "(.*)" is not a number$/, '$1: $2 은(는) 숫자가 아닙니다'],
+  [/^(.+): (.+) is outside (.+) to (.+)$/, '$1: $3~$4 사이여야 합니다 (지금 $2)'],
+  [/^(.+) already uses (?:udp )?([\d.:[\]a-f]+)$/, '$1 이(가) $2 를 이미 쓰고 있습니다'],
+  [/^(.+) already uses serial port (.+)$/, '$1 이(가) 직렬 포트 $2 를 이미 쓰고 있습니다'],
+  [/^(.+) already uses address (.*) on (.+)$/, '$1 이(가) $3 에서 주소 $2 를 이미 쓰고 있습니다'],
+  [/^(.+) would move out of range$/, '$1 의 주소가 범위를 벗어납니다'],
   [/^another FieldMock process holds this folder but does not answer$/, '다른 FieldMock 이 이 폴더를 쓰고 있지만 응답하지 않습니다'],
 ];
-
-/** 프로토콜 설정 칸의 이름과 도움말, 지원 범위의 한국어. 없으면 영어 그대로 보여 준다. */
-const TERMS: Record<string, string> = {};
-
-export const term = (text: string, language: Language) => (language === 'ko' ? (TERMS[text] ?? text) : text);
-export const protocolNote = (protocol: { note: string }, language: Language) => term(protocol.note, language);
 
 /** 엔진의 영어 오류를 화면 언어로 바꾼다. 모르는 오류는 그대로 보여준다. */
 export function explain(error: unknown, language: Language): string {
