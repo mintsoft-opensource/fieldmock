@@ -10,6 +10,7 @@ const CAPACITY: usize = 5000;
 pub struct Frame {
     pub seq: u64,
     pub time: u64,
+    pub protocol: &'static str,
     pub peer: String,
     pub listener: String,
     pub unit: u8,
@@ -57,16 +58,18 @@ impl FrameLog {
     }
 }
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ")
-}
+/// 로그 한 줄에 남기는 바이트 수. 넘는 부분은 `…` 로 줄인다.
+pub const MAX_LOGGED: usize = 2048;
 
-pub fn summary(pdu: &[u8]) -> String {
-    let word = |at: usize| pdu.get(at..at + 2).map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
-    let Some(function) = pdu.first() else { return "empty".into() };
-    match (function, word(1), word(3)) {
-        (1..=4 | 15 | 16, Some(start), Some(count)) => format!("FC{function:02} @{start} ×{count}"),
-        (5 | 6, Some(start), Some(value)) => format!("FC{function:02} @{start} = {value}"),
-        _ => format!("FC{function:02}"),
+pub fn hex(bytes: &[u8]) -> String {
+    let mut text = bytes
+        .iter()
+        .take(MAX_LOGGED)
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if bytes.len() > MAX_LOGGED {
+        text.push_str(" …");
     }
+    text
 }

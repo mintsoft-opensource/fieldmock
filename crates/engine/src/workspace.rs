@@ -14,17 +14,36 @@ pub struct DeviceConfig {
     pub id: String,
     pub name: String,
     pub map: String,
+    #[serde(default = "modbus_tcp", skip_serializing_if = "is_modbus_tcp")]
+    pub protocol: String,
     #[serde(default = "localhost")]
     pub host: IpAddr,
     #[serde(default = "port")]
     pub port: u16,
     #[serde(default = "unit")]
     pub unit_id: u8,
+    /// 프로토콜마다 다른 설정. 쓸 수 있는 키는 프로토콜 메타데이터의 `fields` 가 알려준다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, serde_json::Value>,
 }
 
 impl DeviceConfig {
     pub fn address(&self) -> SocketAddr {
         SocketAddr::new(self.host, self.port)
+    }
+
+    pub fn text(&self, key: &str) -> Option<&str> {
+        self.options.get(key)?.as_str().map(str::trim).filter(|text| !text.is_empty())
+    }
+
+    /// 숫자로 적었거나 숫자로 읽히는 글자인 설정
+    pub fn number(&self, key: &str) -> Option<f64> {
+        let value = self.options.get(key)?;
+        value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())
+    }
+
+    pub fn flag(&self, key: &str) -> bool {
+        self.options.get(key).is_some_and(|value| value == true || value == "true")
     }
 
     /// 한 포트를 함께 쓸 수 없는 두 주소. 하나라도 모든 주소(0.0.0.0)로 열면 다른 쪽을 가린다.
@@ -210,6 +229,12 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
+fn modbus_tcp() -> String {
+    crate::protocol::DEFAULT.into()
+}
+fn is_modbus_tcp(protocol: &String) -> bool {
+    protocol == crate::protocol::DEFAULT
+}
 fn localhost() -> IpAddr {
     IpAddr::V4(Ipv4Addr::LOCALHOST)
 }

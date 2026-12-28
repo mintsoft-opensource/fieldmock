@@ -1,9 +1,8 @@
-mod bank;
+pub mod bank;
 pub mod client;
 mod engine;
 mod frames;
-mod modbus;
-mod net;
+pub mod protocol;
 pub mod sample;
 mod session;
 mod verify;

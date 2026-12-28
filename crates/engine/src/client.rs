@@ -9,6 +9,8 @@ use tokio::time::timeout;
 #[derive(Debug, PartialEq)]
 pub enum Failure {
     Exception(u8),
+    /// 읽는 쪽 맵의 주소가 기기에 없다. 통신 없이 값 저장소로 비교할 때 쓴다.
+    Unmapped,
     Timeout,
     Io(String),
 }

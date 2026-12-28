@@ -1,6 +1,35 @@
 use fieldmock_core::Area;
 
-use crate::bank::{Bank, ILLEGAL_FUNCTION, ILLEGAL_VALUE};
+use crate::bank::Bank;
+
+pub const ILLEGAL_FUNCTION: u8 = 1;
+pub const ILLEGAL_ADDRESS: u8 = 2;
+pub const ILLEGAL_VALUE: u8 = 3;
+
+fn read(bank: &Bank, area: Area, start: u16, count: u16) -> Result<Vec<u16>, u8> {
+    if usize::from(start) + usize::from(count) > 65536 {
+        return Err(ILLEGAL_ADDRESS);
+    }
+    bank.read(area as u16, start.into(), count.into()).map_err(|_| ILLEGAL_ADDRESS)
+}
+
+fn write(bank: &mut Bank, area: Area, start: u16, values: &[u16]) -> Result<(), u8> {
+    if usize::from(start) + values.len() > 65536 {
+        return Err(ILLEGAL_ADDRESS);
+    }
+    bank.write(area as u16, start.into(), values).map_err(|_| ILLEGAL_ADDRESS)
+}
+
+/// 프레임 로그에 쓰는 한 줄 설명
+pub fn summary(pdu: &[u8]) -> String {
+    let word = |at: usize| pdu.get(at..at + 2).map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+    let Some(function) = pdu.first() else { return "empty".into() };
+    match (function, word(1), word(3)) {
+        (1..=4 | 15 | 16, Some(start), Some(count)) => format!("FC{function:02} @{start} ×{count}"),
+        (5 | 6, Some(start), Some(value)) => format!("FC{function:02} @{start} = {value}"),
+        _ => format!("FC{function:02}"),
+    }
+}
 
 /// 요청 PDU 하나를 처리해 응답 PDU 를 만든다. 오류면 예외 코드도 돌려준다.
 pub fn handle(bank: &mut Bank, pdu: &[u8]) -> (Vec<u8>, Option<u8>) {
@@ -24,7 +53,7 @@ fn answer(bank: &mut Bank, pdu: &[u8]) -> Result<Vec<u8>, u8> {
             exact(5)?;
             let (start, count) = (word(1)?, word(3)?);
             within(count, 2000)?;
-            let bits = bank.read(if function == 1 { Area::Coil } else { Area::Discrete }, start, count)?;
+            let bits = read(bank, if function == 1 { Area::Coil } else { Area::Discrete }, start, count)?;
             let bytes = pack(&bits);
             Ok([vec![function, bytes.len() as u8], bytes].concat())
         }
@@ -32,7 +61,7 @@ fn answer(bank: &mut Bank, pdu: &[u8]) -> Result<Vec<u8>, u8> {
             exact(5)?;
             let (start, count) = (word(1)?, word(3)?);
             within(count, 125)?;
-            let words = bank.read(if function == 3 { Area::Holding } else { Area::Input }, start, count)?;
+            let words = read(bank, if function == 3 { Area::Holding } else { Area::Input }, start, count)?;
             let bytes: Vec<u8> = words.into_iter().flat_map(u16::to_be_bytes).collect();
             Ok([vec![function, bytes.len() as u8], bytes].concat())
         }
@@ -43,12 +72,12 @@ fn answer(bank: &mut Bank, pdu: &[u8]) -> Result<Vec<u8>, u8> {
                 0 => 0,
                 _ => return Err(ILLEGAL_VALUE),
             };
-            bank.write(Area::Coil, word(1)?, &[on])?;
+            write(bank, Area::Coil, word(1)?, &[on])?;
             Ok(pdu.to_vec())
         }
         6 => {
             exact(5)?;
-            bank.write(Area::Holding, word(1)?, &[word(3)?])?;
+            write(bank, Area::Holding, word(1)?, &[word(3)?])?;
             Ok(pdu.to_vec())
         }
         15 | 16 => {
@@ -68,10 +97,10 @@ fn answer(bank: &mut Bank, pdu: &[u8]) -> Result<Vec<u8>, u8> {
                 let bits: Vec<u16> = (0..usize::from(count))
                     .map(|bit| u16::from(data[bit / 8] >> (bit % 8) & 1))
                     .collect();
-                bank.write(Area::Coil, start, &bits)?;
+                write(bank, Area::Coil, start, &bits)?;
             } else {
                 let words: Vec<u16> = data.chunks(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect();
-                bank.write(Area::Holding, start, &words)?;
+                write(bank, Area::Holding, start, &words)?;
             }
             Ok(pdu[..5].to_vec())
         }
