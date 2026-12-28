@@ -46,8 +46,10 @@ export function uniqueName(points: Point[], base: string): string {
 }
 
 /** 마지막 항목 바로 뒤 주소에 같은 타입의 새 항목을 만든다. */
-export function nextPoint(points: Point[], after?: Point): Point {
+export function nextPoint(points: Point[], after?: Point, modbus = true): Point {
   const last = after ?? points.at(-1);
+  // 다른 체계의 주소는 다음 자리를 알 수 없어 비워 두고 입력받는다
+  if (!modbus) return tidyPoint({ name: uniqueName(points, 'point'), at: '', type: last?.type ?? 'uint16', access: last?.access ?? 'rw' } as Point);
   if (!last) return { name: 'point', area: 'holding', address: 0, type: 'uint16', access: 'rw' };
   return tidyPoint({
     name: uniqueName(points, 'point'),
@@ -60,13 +62,13 @@ export function nextPoint(points: Point[], after?: Point): Point {
 }
 
 /** 스프레드시트에서 복사한 행(주소, 이름, 타입, 배율, 단위)을 항목으로 바꾼다. */
-export function parsePaste(text: string, notation: Notation, existing: Point[]): { points: Point[]; skipped: number } {
+export function parsePaste(text: string, notation: Notation, existing: Point[], modbus = true): { points: Point[]; skipped: number } {
   const points: Point[] = [];
   let skipped = 0;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const [address = '', name = '', type = '', scale = '', unit = ''] = line.split('\t').map((cell) => cell.trim());
-    const parsed = parseAddress(address, notation);
+    const parsed = modbus ? parseAddress(address, notation) : address ? { at: address } : null;
     const kind = TYPES.find((candidate) => candidate === type.toLowerCase()) ?? (type ? undefined : 'uint16');
     const factor = scale ? Number(scale) : 1;
     if (!parsed || !kind || !Number.isFinite(factor) || factor === 0) {
@@ -74,12 +76,11 @@ export function parsePaste(text: string, notation: Notation, existing: Point[]):
       continue;
     }
     const point: Point = {
-      name: uniqueName([...existing, ...points], name || `p${parsed.address}`),
-      area: parsed.area ?? 'holding',
-      address: parsed.address,
+      name: uniqueName([...existing, ...points], name || ('at' in parsed ? parsed.at : `p${parsed.address}`)),
+      ...('at' in parsed ? { at: parsed.at } : { area: parsed.area ?? 'holding', address: parsed.address }),
       type: kind,
       access: 'rw',
-    };
+    } as Point;
     if (factor !== 1) point.scale = factor;
     if (unit) point.unit = unit;
     points.push(tidyPoint(point));
@@ -88,7 +89,7 @@ export function parsePaste(text: string, notation: Notation, existing: Point[]):
 }
 
 export const sortPoints = (points: Point[]) =>
-  [...points].sort((a, b) => AREAS.indexOf(b.area) - AREAS.indexOf(a.area) || a.address - b.address);
+  [...points].sort((a, b) => (a.at !== undefined || b.at !== undefined ? (a.at ?? '').localeCompare(b.at ?? '', 'en', { numeric: true }) : 0) || AREAS.indexOf(b.area) - AREAS.indexOf(a.area) || a.address - b.address);
 
 export function slug(name: string, taken: (id: string) => boolean, fallback = 'map'): string {
   const base =

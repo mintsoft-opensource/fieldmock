@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { explain } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
+import { MODBUS, useProtocols } from '@/lib/protocols';
 import type { MapSummary, Snapshot } from '@/lib/types';
 
 export function Sidebar(props: {
@@ -20,6 +21,8 @@ export function Sidebar(props: {
 }) {
   const { t, language } = usePreferences();
   const { snapshot, selected, dirty } = props;
+  const protocols = useProtocols();
+  const kind = (map: MapSummary) => (map.family && map.family !== MODBUS ? `${protocols.find((protocol) => protocol.family === map.family)?.name ?? map.family} · ` : '');
   const [search, setSearch] = useState('');
 
   const rows = useMemo(() => {
@@ -65,7 +68,7 @@ export function Sidebar(props: {
                 {dirty.includes(map.id) && <span className="text-warning"> · {t('저장 안 함', 'unsaved')}</span>}
               </span>
               <span className={cn('block truncate text-[11px] font-normal text-muted-foreground', (map.error || map.issues > 0) && 'text-destructive')}>
-                {map.error ? explain(map.error, language) : map.issues ? t(`문제 ${map.issues}개`, `${map.issues} problem(s)`) : t(`${map.id} · 항목 ${map.points}개`, `${map.id} · ${map.points} points`)}
+                {map.error ? explain(map.error, language) : map.issues ? t(`문제 ${map.issues}개`, `${map.issues} problem(s)`) : kind(map) + t(`${map.id} · 항목 ${map.points}개`, `${map.id} · ${map.points} points`)}
               </span>
             </button>
             <Button

@@ -419,8 +419,11 @@ pub fn endpoint_of(meta: &Meta, device: &DeviceConfig) -> Result<Endpoint, Strin
             .ok_or_else(|| format!("{} cannot be run: {}", meta.name, meta.note))?,
     };
     let option = |key: &str, what: &str| {
+        let default = || meta.fields.iter().find(|field| field.key == key)?.default.as_str();
         device
             .text(key)
+            .or_else(default)
+            .filter(|text| !text.is_empty())
             .map(String::from)
             .ok_or_else(|| format!("{} needs {what}", meta.name))
     };
@@ -475,6 +478,67 @@ pub fn all() -> &'static [&'static dyn Protocol] {
 pub fn metas() -> &'static [Meta] {
     static METAS: LazyLock<Vec<Meta>> = LazyLock::new(|| registry::ALL.iter().map(|protocol| protocol.meta()).collect());
     &METAS
+}
+
+/// 화면과 도구에 주는 목록. 설명에 어떤 기능이 맞는지를 더한다.
+pub fn list() -> Vec<Json> {
+    let traits = |protocol: &dyn Protocol, meta: &Meta| {
+        let points = meta.examples.iter().map(|at| Point::tag("p", at, DataType::Uint16));
+        // 메모리형이면 바이트 순서와 없는 주소의 응답을 정할 수 있다
+        let memory = meta.family == "modbus" || points.clone().any(|point| matches!(protocol.locate(&point), Ok(Some(_))));
+        let shift = meta.family == "modbus" || points.clone().any(|point| protocol.shift(&point.at, 1).is_some());
+        (memory, shift)
+    };
+    metas()
+        .iter()
+        .zip(registry::ALL)
+        .map(|(meta, protocol)| {
+            let (memory, shift) = traits(*protocol, meta);
+            let mut out = serde_json::to_value(meta).unwrap_or_default();
+            out["memory"] = json!(memory);
+            out["shift"] = json!(shift);
+            out
+        })
+        .collect()
+}
+
+/// 기기 설정의 `options` 가 프로토콜이 아는 칸과 맞는지 본다.
+pub fn check_options(device: &DeviceConfig) -> Result<(), String> {
+    let (_, meta) = get(&device.protocol)?;
+    for (key, value) in &device.options {
+        if key == "transport" {
+            continue;
+        }
+        let known = meta.fields.iter().find(|field| field.key == key);
+        let field = known.ok_or_else(|| format!("{} has no option named {key}", meta.name))?;
+        let text = value.as_str().map_or_else(|| value.to_string(), |text| text.trim().to_string());
+        match field.kind {
+            FieldKind::Number => {
+                let number = device.number(key).filter(|number| number.is_finite());
+                let number = number.ok_or_else(|| format!("{}: \"{text}\" is not a number", field.label))?;
+                let (min, max) = (field.min.unwrap_or(f64::MIN), field.max.unwrap_or(f64::MAX));
+                if number < min || number > max {
+                    return Err(format!("{}: {text} is outside {min} to {max}", field.label));
+                }
+            }
+            FieldKind::Select if !field.choices.contains(&text.as_str()) => {
+                return Err(format!("{}: choose one of {}", field.label, field.choices.join(", ")));
+            }
+            FieldKind::Flag if !matches!(text.as_str(), "true" | "false") => {
+                return Err(format!("{}: \"{text}\" is not a true/false value", field.label));
+            }
+            _ => {}
+        }
+    }
+    let default = |field: &Field| field.default.as_str().is_some_and(|text| !text.is_empty());
+    match meta
+        .fields
+        .iter()
+        .find(|field| field.required && !default(field) && device.text(field.key).is_none() && device.number(field.key).is_none())
+    {
+        Some(field) => Err(format!("{} needs a value for {}", meta.name, field.label)),
+        None => Ok(()),
+    }
 }
 
 pub fn get(id: &str) -> Result<(&'static dyn Protocol, &'static Meta), String> {

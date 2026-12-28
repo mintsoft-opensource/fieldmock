@@ -41,8 +41,9 @@ export function Log({ devices, total, fail }: { devices: Device[]; total: number
   const exceptions: Record<number, string> = { 1: t('지원하지 않는 기능', 'unsupported function'), 2: t('없는 주소이거나 쓰기 금지', 'unknown or read-only address'), 3: t('잘못된 개수나 값', 'bad count or value') };
   const result = (frame: Frame) => {
     if (frame.problem === 'unknownUnit') return t(`유닛 ${frame.unit} 인 기기가 없어 응답하지 않음`, `No device with unit ${frame.unit}, so no reply`);
-    if (frame.problem === 'malformed') return t('Modbus TCP 형식이 아니어서 연결을 끊음', 'Not Modbus TCP, connection closed');
-    return frame.exception ? `${t('오류', 'Error')} ${String(frame.exception).padStart(2, '0')} ${exceptions[frame.exception] ?? ''}` : 'OK';
+    if (frame.problem === 'malformed') return t('프로토콜 형식에 맞지 않아 처리하지 않음', 'Does not follow the protocol, not handled');
+    if (!frame.exception) return 'OK';
+    return frame.protocol.startsWith('modbus') ? `${t('오류', 'Error')} ${String(frame.exception).padStart(2, '0')} ${exceptions[frame.exception] ?? ''}` : `${t('오류 응답', 'Error reply')} 0x${frame.exception.toString(16).toUpperCase().padStart(2, '0')}`;
   };
   return (
     <div className="flex h-full flex-col">

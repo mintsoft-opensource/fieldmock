@@ -12,9 +12,16 @@ import { change, type Draft, isBitArea, isDirty, isMultiWord, isNumeric, nextPoi
 import { explain, issueText } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
+import { familyOf, MODBUS, useProtocols } from '@/lib/protocols';
 import { AREAS, type BaseMap, type Device, type Issue, isVariant, type MapDetails, type Notation, NOTATIONS, ORDERS, ORDERS16, type Order, type Point, type PointView, TYPES } from '@/lib/types';
 
-const COLUMNS = 'grid-cols-[84px_100px_minmax(120px,1.4fr)_92px_84px_76px_64px_minmax(90px,1fr)_minmax(96px,1fr)]';
+// 행을 다시 그리지 않도록 열 구성은 문자열 하나로 넘긴다
+const COLUMNS = {
+  modbus: 'grid-cols-[84px_100px_minmax(120px,1.4fr)_92px_84px_76px_64px_minmax(90px,1fr)_minmax(96px,1fr)]',
+  memory: 'grid-cols-[minmax(150px,1.2fr)_minmax(120px,1.4fr)_92px_84px_76px_64px_minmax(90px,1fr)_minmax(96px,1fr)]',
+  tag: 'grid-cols-[minmax(200px,1.8fr)_minmax(120px,1.4fr)_92px_76px_64px_minmax(90px,1fr)_minmax(96px,1fr)]',
+};
+type Layout = keyof typeof COLUMNS;
 
 const ROW = 29;
 const OVERSCAN = 8;
@@ -35,6 +42,10 @@ export function Editor(props: {
   const { details, draft, onDraft, say } = props;
   const map = draft?.map ?? details.resolved;
   const editable = !!draft;
+  const modbus = familyOf(map) === MODBUS;
+  const family = useProtocols().filter((protocol) => protocol.family === familyOf(map));
+  const memory = modbus || !!family[0]?.memory;
+  const layout: Layout = modbus ? 'modbus' : memory ? 'memory' : 'tag';
   const [row, setRow] = useState(0);
   const [checked, setChecked] = useState<{ map: BaseMap; issues: Issue[] } | null>(null);
   const [views, setViews] = useState<Record<string, PointView>>({});
@@ -102,14 +113,14 @@ export function Editor(props: {
 
   useEffect(() => {
     if (focusRow.current === null) return;
-    grid.current?.querySelector<HTMLInputElement>(`[data-row="${focusRow.current}"] [data-column="name"]`)?.select();
+    grid.current?.querySelector<HTMLInputElement>(`[data-row="${focusRow.current}"] [data-column="${modbus ? 'name' : 'address'}"]`)?.select();
     focusRow.current = null;
   });
 
   const add = () => {
     if (!map) return;
     const at = map.points.length ? Math.min(row, map.points.length - 1) + 1 : 0;
-    update((map) => ({ ...map, points: map.points.toSpliced(at, 0, nextPoint(map.points, map.points[at - 1])) }));
+    update((map) => ({ ...map, points: map.points.toSpliced(at, 0, nextPoint(map.points, map.points[at - 1], modbus)) }));
     setRow(at);
     focusRow.current = at;
     reveal(at);
@@ -146,7 +157,7 @@ export function Editor(props: {
     const text = event.clipboardData.getData('text');
     if (!editable || !map || !/\t|\n./.test(text)) return;
     event.preventDefault();
-    const { points, skipped } = parsePaste(text, map.notation, map.points);
+    const { points, skipped } = parsePaste(text, map.notation, map.points, modbus);
     if (points.length) update((map) => ({ ...map, points: [...map.points, ...points] }));
     say(
       t(`${points.length}개 항목을 붙여넣었습니다`, `Pasted ${points.length} points`) +
@@ -179,31 +190,37 @@ export function Editor(props: {
         <Field label={t('이름', 'Name')} className="w-56">
           <CommitInput className="border-input" disabled={!editable} value={map.name} onCommit={(name) => void (name.trim() && update((map) => ({ ...map, name: name.trim() })))} />
         </Field>
-        <Field label={t('주소 표기', 'Address style')} className="w-36">
-          <Select
-            disabled={!editable}
-            value={map.notation}
-            options={NOTATIONS.map((value) => ({ value, label: notationName(value, t) }))}
-            onChange={(notation) => update((map) => ({ ...map, notation }))}
-          />
-        </Field>
-        <Field label={t('32·64비트 순서', '32/64-bit order')} className="w-28">
-          <Select disabled={!editable} value={map.order} options={ORDERS} onChange={(order) => update((map) => ({ ...map, order }))} />
-        </Field>
-        <Field label={t('16비트 순서', '16-bit order')} className="w-24">
-          <Select disabled={!editable} value={map.order16 ?? 'AB'} options={ORDERS16} onChange={(order16) => update((map) => ({ ...map, order16 }))} />
-        </Field>
-        <Field label={t('없는 주소를 읽으면', 'Unmapped addresses')} className="w-40">
-          <Select
-            disabled={!editable}
-            value={map.unmapped}
-            options={[
-              { value: 'error', label: t('오류 응답 (02)', 'Error reply (02)') },
-              { value: 'zero', label: t('0 으로 응답', 'Reply with 0') },
-            ]}
-            onChange={(unmapped) => update((map) => ({ ...map, unmapped }))}
-          />
-        </Field>
+        {modbus && (
+          <Field label={t('주소 표기', 'Address style')} className="w-36">
+            <Select
+              disabled={!editable}
+              value={map.notation}
+              options={NOTATIONS.map((value) => ({ value, label: notationName(value, t) }))}
+              onChange={(notation) => update((map) => ({ ...map, notation }))}
+            />
+          </Field>
+        )}
+        {memory && (
+          <>
+            <Field label={t('32·64비트 순서', '32/64-bit order')} className="w-28">
+              <Select disabled={!editable} value={map.order} options={ORDERS} onChange={(order) => update((map) => ({ ...map, order }))} />
+            </Field>
+            <Field label={t('16비트 순서', '16-bit order')} className="w-24">
+              <Select disabled={!editable} value={map.order16 ?? 'AB'} options={ORDERS16} onChange={(order16) => update((map) => ({ ...map, order16 }))} />
+            </Field>
+            <Field label={t('없는 주소를 읽으면', 'Unmapped addresses')} className="w-40">
+              <Select
+                disabled={!editable}
+                value={map.unmapped}
+                options={[
+                  { value: 'error', label: modbus ? t('오류 응답 (02)', 'Error reply (02)') : t('오류 응답', 'Error reply') },
+                  { value: 'zero', label: t('0 으로 응답', 'Reply with 0') },
+                ]}
+                onChange={(unmapped) => update((map) => ({ ...map, unmapped }))}
+              />
+            </Field>
+          </>
+        )}
         <div className="flex-1" />
         {editable ? (
           <div className="flex items-center gap-1.5">
@@ -226,6 +243,17 @@ export function Editor(props: {
       </div>
 
       <div className="flex flex-col gap-2 px-3 pt-2 empty:hidden">
+        {!modbus && family[0] && (
+          <p className="text-xs text-muted-foreground">
+            <span className="text-foreground">{family.map((protocol) => protocol.name).join(' · ')}</span> {t('주소', 'addresses')}: <span className="font-mono select-text">{family[0].address}</span>
+            {family[0].examples.length > 0 && (
+              <>
+                {' '}
+                {t('예', 'e.g.')} <span className="font-mono text-foreground select-text">{family[0].examples.join('  ')}</span>
+              </>
+            )}
+          </p>
+        )}
         {isVariant(doc) && (
           <Note tone="info">
             {t(`${doc.base} 에 다음 변경을 적용한 변형입니다. 기준 맵을 고치면 함께 바뀝니다: `, `A variant of ${doc.base}. It follows changes to the base map: `)}
@@ -267,8 +295,8 @@ export function Editor(props: {
       </div>
 
       <div ref={grid} className="min-h-0 flex-1 overflow-auto px-3 py-2" onPaste={onPaste} role="table" aria-label={t('항목', 'Points')}>
-        <div role="row" className={cn('sticky -top-2 z-10 grid min-w-[880px] border-b bg-background py-1 text-xs text-muted-foreground', COLUMNS)}>
-          {[t('주소', 'Address'), t('영역', 'Area'), t('이름', 'Name'), t('타입', 'Type'), t('순서', 'Order'), t('배율', 'Scale'), t('단위', 'Unit'), t('값 생성', 'Generated'), live ? t('현재값', 'Live value') : ''].map((label, index) => (
+        <div role="row" className={cn('sticky -top-2 z-10 grid min-w-[880px] border-b bg-background py-1 text-xs text-muted-foreground', COLUMNS[layout])}>
+          {[t('주소', 'Address'), ...(modbus ? [t('영역', 'Area')] : []), t('이름', 'Name'), t('타입', 'Type'), ...(memory ? [t('순서', 'Order')] : []), t('배율', 'Scale'), t('단위', 'Unit'), t('값 생성', 'Generated'), live ? t('현재값', 'Live value') : ''].map((label, index) => (
             <span key={index} role="columnheader" className="px-1.5">
               {label}
             </span>
@@ -281,6 +309,7 @@ export function Editor(props: {
               index={index}
               point={map.points[index]!}
               map={settings}
+              layout={layout}
               selected={index === row}
               editable={editable}
               problem={badRows.get(index)}
@@ -312,6 +341,7 @@ export function Editor(props: {
           key={`${row}:${point.name}`}
           point={point}
           editable={editable}
+          memory={memory}
           view={live ? views[point.name] : undefined}
           device={live}
           onChange={(fields) => setPoint(row, fields)}
@@ -326,6 +356,7 @@ const Row = memo(function Row({
   index,
   point,
   map,
+  layout,
   selected,
   editable,
   problem,
@@ -336,6 +367,7 @@ const Row = memo(function Row({
   index: number;
   point: Point;
   map: Pick<BaseMap, 'notation' | 'order' | 'order16'>;
+  layout: Layout;
   selected: boolean;
   editable: boolean;
   problem: string | undefined;
@@ -356,7 +388,7 @@ const Row = memo(function Row({
       onFocus={() => onSelect(index)}
       onClick={() => onSelect(index)}
       style={{ top: index * ROW, height: ROW }}
-      className={cn('absolute inset-x-0 grid items-center border-b border-border/60', COLUMNS, selected && 'bg-muted/60', problem && 'bg-destructive/10')}
+      className={cn('absolute inset-x-0 grid items-center border-b border-border/60', COLUMNS[layout], selected && 'bg-muted/60', problem && 'bg-destructive/10')}
     >
       <CommitInput
         data-column="address"
@@ -364,16 +396,17 @@ const Row = memo(function Row({
         aria-invalid={!!problem}
         className="font-mono"
         disabled={!editable}
-        value={formatAddress(point.area, point.address, map.notation)}
+        value={layout === 'modbus' ? formatAddress(point.area, point.address, map.notation) : (point.at ?? '')}
         onCommit={(text) => {
+          if (layout !== 'modbus') return set({ at: text.trim() });
           const parsed = parseAddress(text, map.notation);
           if (parsed) set(parsed);
         }}
       />
-      <Pick label={t('영역', 'Area')} disabled={!editable} value={point.area} options={AREAS.map((area) => [area, areaName(area, t)])} onChange={(area) => set({ area: area as Point['area'] })} />
+      {layout === 'modbus' && <Pick label={t('영역', 'Area')} disabled={!editable} value={point.area} options={AREAS.map((area) => [area, areaName(area, t)])} onChange={(area) => set({ area: area as Point['area'] })} />}
       <CommitInput data-column="name" aria-label={t('이름', 'Name')} disabled={!editable} value={point.name} onCommit={(name) => set({ name: name.trim() })} />
       <Pick label={t('타입', 'Type')} disabled={!editable || isBitArea(point)} value={point.type} options={TYPES.map((type) => [type, type])} onChange={(type) => set({ type: type as Point['type'] })} />
-      {hasOrder ? (
+      {layout === 'tag' ? null : hasOrder ? (
         <Pick
           label={t('순서', 'Order')}
           disabled={!editable}

@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { call } from '@/lib/api';
 import { usePreferences } from '@/lib/preferences';
+import { DEFAULT_PROTOCOL, useProtocols } from '@/lib/protocols';
 import type { Cause, Report, ReportRow, Snapshot } from '@/lib/types';
 
 type Translate = (ko: string, en: string) => string;
@@ -49,6 +50,9 @@ export function Compare({ snapshot, defaultReader, refresh, fail }: { snapshot: 
       setBusy(false);
     }
   };
+  const protocols = useProtocols();
+  // 내장 클라이언트가 없는 프로토콜은 값 저장소를 읽는 쪽 맵으로 해석한다
+  const inferred = targets.some((device) => protocols.find((protocol) => protocol.id === (device.config.protocol ?? DEFAULT_PROTOCOL))?.verify === 'store');
   const chance = report?.devices.reduce((sum, device) => sum + device.coincidences, 0) ?? 0;
   const pass = report?.devices.filter((device) => device.passed).length ?? 0;
 
@@ -99,6 +103,11 @@ export function Compare({ snapshot, defaultReader, refresh, fail }: { snapshot: 
         )}
       </div>
       {!running.length && <Note tone="info">{t('비교하려면 기기를 먼저 실행하세요.', 'Start a device first.')}</Note>}
+      {mode === 'map' && inferred && (
+        <p className="text-sm text-muted-foreground">
+          {t('Modbus TCP 가 아닌 기기는 통신하지 않고 두 맵의 설정만 비교합니다. 통신 문제는 실제 수집기로 확인하세요.', 'Devices other than Modbus TCP are compared by their maps, without communicating. Use a real collector to check the communication itself.')}
+        </p>
+      )}
       {mode === 'file' && (
         <div className="flex max-w-3xl flex-col gap-2">
           <p className="text-sm text-muted-foreground">

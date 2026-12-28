@@ -342,7 +342,7 @@ impl Engine {
     pub async fn call(&self, method: &str, value: Json, origin: Origin) -> Result<Json, String> {
         match method {
             "snapshot" => Ok(self.snapshot()),
-            "protocols" => Ok(json!({"protocols": protocol::metas()})),
+            "protocols" => Ok(json!({"protocols": protocol::list()})),
             "get_map" => self.get_map(&params::<ById>(value)?.id),
             "check_map" => self.check_map(value),
             "save_map" => self.save_map(params(value)?, origin),
@@ -378,11 +378,11 @@ impl Engine {
     fn snapshot(&self) -> Json {
         let state = self.shared.state();
         let maps = state.maps.iter().map(|(id, entry)| {
-            let (points, issues, error) = match state.resolve(id) {
-                Ok(map) => (map.points.len(), check(&map).len(), None),
-                Err(error) => (0, 0, Some(error)),
+            let (family, points, issues, error) = match state.resolve(id) {
+                Ok(map) => (Some(map.family.clone()), map.points.len(), check(&map).len(), None),
+                Err(error) => (None, 0, 0, Some(error)),
             };
-            json!({"id": id, "name": entry.doc.name(), "base": entry.doc.base(), "rev": entry.rev, "points": points, "issues": issues, "error": error})
+            json!({"id": id, "family": family, "name": entry.doc.name(), "base": entry.doc.base(), "rev": entry.rev, "points": points, "issues": issues, "error": error})
         });
         let devices = state.devices.iter().map(|device| {
             let bank = state.banks.get(&device.id);
@@ -609,6 +609,7 @@ impl Engine {
             return Err("a device needs a lowercase id, a name and a port".into());
         }
         let (_, meta) = protocol::get(&device.protocol)?;
+        protocol::check_options(&device)?;
         if origin == Origin::Tool && !device.host.is_loopback() {
             return Err("only the FieldMock app can open a device to the network. Ask the user to change it in the device settings".into());
         }

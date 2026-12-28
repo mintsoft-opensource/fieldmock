@@ -30,8 +30,11 @@ export interface BitField {
 
 export interface Point {
   name: string;
+  /** Modbus 맵의 주소 */
   area: Area;
   address: number;
+  /** Modbus 가 아닌 맵의 주소. 엔진은 이 값이 있으면 area 와 address 를 돌려주지 않는다 */
+  at?: string;
   type: DataType;
   order?: Order;
   byte?: 'high' | 'low';
@@ -49,6 +52,8 @@ export interface BaseMap {
   schema?: number;
   id: string;
   name: string;
+  /** 주소 체계. 없으면 modbus */
+  family?: string;
   notation: Notation;
   unmapped: 'error' | 'zero';
   order: Order;
@@ -91,6 +96,7 @@ export interface MapSummary {
   id: string;
   name: string;
   base: string | null;
+  family: string | null;
   rev: string;
   points: number;
   issues: number;
@@ -101,6 +107,9 @@ export interface DeviceConfig {
   id: string;
   name: string;
   map: string;
+  /** 없으면 modbus-tcp */
+  protocol?: string;
+  options?: Record<string, string | number | boolean>;
   host: string;
   port: number;
   unitId: number;
@@ -154,6 +163,7 @@ export interface Report {
 export interface Frame {
   seq: number;
   time: number;
+  protocol: string;
   peer: string;
   listener: string;
   unit: number;

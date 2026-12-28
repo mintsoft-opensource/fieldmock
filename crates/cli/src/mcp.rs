@@ -8,9 +8,10 @@ use tokio::task::JoinSet;
 
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "FieldMock simulates Modbus TCP devices from memory maps. \
-Addresses are always 0-based: register 40001 in a datasheet is area holding, address 0. \
-Before creating a map from a datasheet, work out whether its addresses are 0-based, 1-based or 4xxxx, and ask the user if it is unclear, because a wrong guess shifts every value. \
+const INSTRUCTIONS: &str = "FieldMock simulates PLCs, meters and other field devices from memory maps, over Modbus and many other protocols. \
+Call list_protocols first when the device is not Modbus: it gives the family to put in the map, how addresses are written, the device options and what is not supported. \
+Modbus points use area and address, always 0-based: register 40001 in a datasheet is area holding, address 0. Points of every other family use at instead, for example DB1.DBW0 for s7. \
+Before creating a Modbus map from a datasheet, work out whether its addresses are 0-based, 1-based or 4xxxx, and ask the user if it is unclear, because a wrong guess shifts every value. \
 Typical flow: create_map, validate_map, create_device, create_variants, then verify to see which variants a collector using a given map would misread and why. \
 Maps and devices can only be deleted by the user in the app.";
 
@@ -89,6 +90,33 @@ async fn call(session: &Session, name: &str, mut arguments: Json) -> Result<Json
             let mut snapshot = session.call("snapshot", json!({})).await?;
             Ok(json!({"maps": snapshot["maps"].take(), "unreadable": snapshot["brokenMaps"].take()}))
         }
+        "list_protocols" => {
+            let all = session.call("protocols", json!({})).await?["protocols"].take();
+            let wanted = arguments["id"].as_str();
+            // 전체 목록은 고르는 데 필요한 것만 준다
+            let brief = |mut item: Json| {
+                if wanted.is_none()
+                    && let Some(fields) = item.as_object_mut()
+                {
+                    fields.retain(|key, _| {
+                        ["id", "name", "family", "support", "ready", "note", "examples", "defaultPort"].contains(&key.as_str())
+                    });
+                }
+                item
+            };
+            let items: Vec<Json> = all
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|item| wanted.is_none_or(|id| item["id"] == id || item["family"] == id))
+                .map(brief)
+                .collect();
+            if items.is_empty() {
+                return Err(format!("unknown protocol {}", wanted.unwrap_or_default()));
+            }
+            Ok(json!({"protocols": items}))
+        }
         "list_devices" => {
             let mut snapshot = session.call("snapshot", json!({})).await?;
             Ok(json!({"devices": snapshot["devices"].take(), "error": snapshot["devicesError"].take()}))
@@ -131,20 +159,11 @@ fn tools() -> Vec<Json> {
     let areas = json!({"enum": ["coil", "discrete", "input", "holding"]});
     let types =
         json!({"enum": ["bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64", "string"]});
-    let map = json!({
-        "type": "object",
-        "description": "A map with points, or a variant with base (a map id) and ops instead of points",
-        "properties": {
-            "id": {"type": "string", "description": "Lowercase letters, digits, - and _. Also the file name"},
-            "name": {"type": "string"},
-            "notation": {"enum": ["zero", "one", "modicon", "hex"], "description": "How addresses are shown to people. Stored addresses stay 0-based"},
-            "unmapped": {"enum": ["error", "zero"], "description": "Reply for addresses not in the map"},
-            "order": {"enum": ["ABCD", "CDAB", "BADC", "DCBA"], "description": "Default order for 32/64-bit points"},
-            "order16": {"enum": ["AB", "BA"], "description": "Default order for 16-bit and string points"},
-            "points": {"type": "array", "items": {"type": "object", "properties": {
+    let points = json!({"type": "array", "items": {"type": "object", "properties": {
                 "name": {"type": "string"},
                 "area": areas,
-                "address": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "0-based. 40001 is 0"},
+                "address": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Modbus only. 0-based. 40001 is 0"},
+                "at": {"type": "string", "description": "Address for every family other than Modbus, written as list_protocols shows"},
                 "type": types,
                 "order": {"enum": ["AB", "BA", "ABCD", "CDAB", "BADC", "DCBA"], "description": "Only when it differs from the map default"},
                 "byte": {"enum": ["high", "low"], "description": "For 8-bit types"},
@@ -160,7 +179,19 @@ fn tools() -> Vec<Json> {
                 }, "required": ["name", "bit"]}},
                 "source": {"type": "object", "description": "Generated value in scaled units. fixed: value. sine, saw, square: min, max, periodSec. random: min, max. walk, counter: min, max, step",
                     "properties": {"kind": {"enum": ["fixed", "sine", "saw", "square", "random", "walk", "counter"]}}, "required": ["kind"]}
-            }, "required": ["name", "area", "address", "type"]}},
+            }, "required": ["name", "type"]}});
+    let map = json!({
+        "type": "object",
+        "description": "A map with points, or a variant with base (a map id) and ops instead of points",
+        "properties": {
+            "id": {"type": "string", "description": "Lowercase letters, digits, - and _. Also the file name"},
+            "name": {"type": "string"},
+            "family": {"type": "string", "description": "Address family from list_protocols. Leave out for Modbus"},
+            "notation": {"enum": ["zero", "one", "modicon", "hex"], "description": "How addresses are shown to people. Stored addresses stay 0-based"},
+            "unmapped": {"enum": ["error", "zero"], "description": "Reply for addresses not in the map"},
+            "order": {"enum": ["ABCD", "CDAB", "BADC", "DCBA"], "description": "Default order for 32/64-bit points"},
+            "order16": {"enum": ["AB", "BA"], "description": "Default order for 16-bit and string points"},
+            "points": points,
             "base": {"type": "string"},
             "ops": {"type": "array", "items": {"type": "object"}}
         },
@@ -215,9 +246,15 @@ fn tools() -> Vec<Json> {
                 "axes": {"type": "array", "items": {"type": "array", "items": op}},
                 "preview": {"type": "boolean"},
                 "devices": {"type": "object", "description": "Also add one device per variant, with increasing unit ids",
-                    "properties": {"port": {"type": "integer"}, "firstUnit": {"type": "integer"}, "start": {"type": "boolean"}}, "required": ["port"]}
+                    "properties": {"port": {"type": "integer"}, "protocol": {"type": "string", "description": "Only when the map family has several, such as modbus-rtu"}, "firstUnit": {"type": "integer"}, "start": {"type": "boolean"}}, "required": ["port"]}
             }, "required": ["base", "axes"]}),
             false,
+        ),
+        tool(
+            "list_protocols",
+            "List the protocols FieldMock can simulate. With an id, also the address syntax, ports and device options",
+            json!({"type": "object", "properties": {"id": {"type": "string", "description": "Protocol or family id"}}}),
+            true,
         ),
         tool(
             "list_devices",
@@ -227,10 +264,12 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "create_device",
-            "Add a simulated Modbus TCP device and start it. It listens on 127.0.0.1. Only the user can open it to the network, in the app",
+            "Add a simulated device and start it. It listens on 127.0.0.1. Only the user can open it to the network, attach it to a serial port or point it at another computer, in the app",
             json!({"type": "object", "properties": {
                 "id": {"type": "string"}, "name": {"type": "string"}, "map": {"type": "string", "description": "Map id"},
-                "port": {"type": "integer", "default": 5020}, "unitId": {"type": "integer", "default": 1}, "start": {"type": "boolean", "default": true}
+                "protocol": {"type": "string", "default": "modbus-tcp", "description": "Id from list_protocols. Its family must match the map"},
+                "options": {"type": "object", "description": "Protocol settings, as the fields of list_protocols with that id describe"},
+                "port": {"type": "integer", "description": "Leave out for the protocol's default"}, "unitId": {"type": "integer", "default": 1}, "start": {"type": "boolean", "default": true}
             }, "required": ["id", "name", "map"]}),
             false,
         ),
@@ -250,7 +289,7 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "verify",
-            "Read devices over Modbus TCP the way a collector configured with the reader map would, and explain every wrong value",
+            "Read devices the way a collector configured with the reader map would, and explain every wrong value. Modbus TCP devices are really read; for other protocols the two maps are compared without communicating",
             json!({"type": "object", "properties": {"reader": {"type": "string", "description": "Map id"}, "devices": {"type": "array", "items": {"type": "string"}, "description": "Leave out for running devices whose map shares the reader's base map"}}, "required": ["reader"]}),
             true,
         ),
@@ -277,7 +316,7 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "get_frames",
-            "Recent Modbus requests and replies in hex, including requests that got no reply and why",
+            "Recent requests and replies in hex, including requests that got no reply and why",
             json!({"type": "object", "properties": {"device": {"type": "string"}, "after": {"type": "integer"}, "limit": {"type": "integer"}}}),
             true,
         ),

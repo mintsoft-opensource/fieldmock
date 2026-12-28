@@ -164,8 +164,9 @@ async fn run_devices(folder: &Path, freeze: bool) -> Result<bool, String> {
     {
         let config = &device["config"];
         println!(
-            "{}  {}:{} unit {}  map {}",
+            "{}  {}  {}:{} unit {}  map {}",
             text(&config["id"]),
+            config["protocol"].as_str().unwrap_or("modbus-tcp"),
             text(&config["host"]),
             config["port"],
             config["unitId"],

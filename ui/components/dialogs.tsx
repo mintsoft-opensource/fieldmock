@@ -9,12 +9,45 @@ import { Input } from '@/components/ui/input';
 import { formatAddress } from '@/lib/address';
 import { call, type Info } from '@/lib/api';
 import { slug, uniqueName } from '@/lib/edit';
-import { explain } from '@/lib/messages';
+import { explain, protocolNote } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
-import { AREAS, type Area, type BaseMap, type ImportPreview, type Notation, NOTATIONS, type Point, type Snapshot } from '@/lib/types';
+import { families, familyOf, MODBUS, type Protocol, useProtocols } from '@/lib/protocols';
+import { AREAS, type Area, type BaseMap, type ImportPreview, type Notation, NOTATIONS, type Order, type Point, type Snapshot } from '@/lib/types';
 
 const taken = (snapshot: Snapshot | null) => (id: string) => !!snapshot && (snapshot.maps.some((map) => map.id === id) || snapshot.brokenMaps.some((map) => map.id === id));
-const emptyMap = (id: string, name: string, points: Point[], notation: Notation = 'modicon'): BaseMap => ({ id, name, notation, unmapped: 'error', order: 'ABCD', points });
+const emptyMap = (id: string, name: string, points: Point[], protocol: Protocol | undefined, notation: Notation = 'modicon'): BaseMap => {
+  const common = { id, name, notation, unmapped: 'error' as const, points };
+  return !protocol || protocol.family === MODBUS ? { ...common, order: 'ABCD' } : { ...common, notation: 'zero', family: protocol.family, order: protocol.order as Order };
+};
+
+/** 주소 체계 고르기. 만들 수 없는 것은 이유를 아래에 보여 준다. */
+function FamilyField({ value, onChange, className }: { value: string; onChange: (family: string) => void; className?: string }) {
+  const { t, language } = usePreferences();
+  const all = families(useProtocols());
+  const known = all.length ? all : [{ id: MODBUS, name: 'Modbus', ready: true, protocols: [] }];
+  const chosen = known.find((family) => family.id === value)?.protocols.find((protocol) => protocol.support !== 'full' && protocol.note);
+  const blocked = known.flatMap((family) => (family.ready ? [] : family.protocols));
+  return (
+    <div className={className}>
+      <Field label={t('기기 종류', 'Kind of device')} hint={t('주소를 적는 방식이 달라집니다. 만든 뒤에는 바꿀 수 없습니다', 'Decides how addresses are written. It cannot be changed later')}>
+        <Select value={value} onChange={onChange} options={known.map((family) => ({ value: family.id, label: family.ready ? family.name : `${family.name} — ${t('지원하지 않음', 'not supported')}`, disabled: !family.ready }))} />
+      </Field>
+      {chosen && <p className="mt-1.5 text-xs text-muted-foreground">{protocolNote(chosen, language)}</p>}
+      {blocked.length > 0 && (
+        <details className="mt-1.5 text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{t(`지원하지 않는 ${blocked.length}개와 이유`, `${blocked.length} not supported, and why`)}</summary>
+          <ul className="mt-1 flex flex-col gap-1">
+            {blocked.map((protocol) => (
+              <li key={protocol.id}>
+                <span className="text-foreground">{protocol.name}</span>: {protocolNote(protocol, language)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
 
 interface Common {
   open: boolean;
@@ -34,9 +67,11 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
   const [id, setId] = useState<string | null>(null);
   const [copy, setCopy] = useState<'empty' | 'copy'>('empty');
   const [error, setError] = useState<string | null>(null);
+  const [family, setFamily] = useState(MODBUS);
+  const protocol = useProtocols().find((protocol) => protocol.family === family);
   const finalId = id ?? slug(name, taken(snapshot));
   const create = () => {
-    const map = copy === 'copy' && copyFrom ? { ...copyFrom, id: finalId, name: name.trim() } : emptyMap(finalId, name.trim(), []);
+    const map = copy === 'copy' && copyFrom ? { ...copyFrom, id: finalId, name: name.trim() } : emptyMap(finalId, name.trim(), [], protocol);
     onCreate(map).catch((error) => setError(explain(error, language)));
   };
   return (
@@ -71,6 +106,7 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
               />
             </Field>
           )}
+          {copy === 'empty' && <FamilyField value={family} onChange={setFamily} />}
         </form>
         {error && <Note tone="error">{error}</Note>}
         <DialogFooter>
@@ -97,13 +133,16 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
   const [file, setFile] = useState<{ name: string; bytes: number[] } | null>(null);
   const [notation, setNotation] = useState<Notation | ''>('');
   const [area, setArea] = useState<Area>('holding');
+  const [family, setFamily] = useState(familyOf(target));
+  const protocol = useProtocols().find((protocol) => protocol.family === family);
+  const modbus = family === MODBUS;
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const read = async (bytes: number[], options: { notation: Notation | ''; area: Area; columns: Record<string, number> | null }) => {
+  const read = async (bytes: number[], options: { notation: Notation | ''; area: Area; columns: Record<string, number> | null; family?: string }) => {
     try {
-      setPreview(await call<ImportPreview>('import_csv', { bytes, options: { ...options, notation: options.notation || null } }));
+      setPreview(await call<ImportPreview>('import_csv', { bytes, options: { ...options, family: options.family ?? family, notation: options.notation || null } }));
       setError(null);
     } catch (error) {
       setPreview(null);
@@ -118,6 +157,7 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
     setName(picked.name.replace(/\.[^.]+$/, ''));
     await read(bytes, { notation, area, columns: null });
   };
+  const fields = FIELDS.filter((field) => modbus || field !== 'area');
   const labels: Record<(typeof FIELDS)[number], string> = {
     address: t('주소', 'Address'),
     name: t('이름', 'Name'),
@@ -148,6 +188,14 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
         <input type="file" accept=".csv,.tsv,.txt" aria-label={t('CSV 파일', 'CSV file')} className="text-sm file:mr-3 file:rounded-md file:border file:border-input file:bg-transparent file:px-3 file:py-1" onChange={(event) => void choose(event.target.files?.[0])} />
         {file && preview && (
           <>
+            <FamilyField
+              value={family}
+              onChange={(value) => {
+                setFamily(value);
+                void read(file.bytes, { notation, area, columns: preview.columns, family: value });
+              }}
+            />
+            {modbus && (
             <div className="grid grid-cols-2 gap-3">
               <Field label={t('파일의 주소 표기', 'Address style in the file')} hint={addressColumn !== undefined ? t(`첫 주소: ${preview.sample[0]?.[addressColumn] ?? ''}`, `First address: ${preview.sample[0]?.[addressColumn] ?? ''}`) : undefined}>
                 <Select
@@ -170,8 +218,9 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
                 />
               </Field>
             </div>
+            )}
             <div className="grid grid-cols-5 gap-2">
-              {FIELDS.map((field) => (
+              {fields.map((field) => (
                 <Field key={field} label={labels[field]}>
                   <Select
                     value={String(preview.columns[field] ?? '')}
@@ -184,13 +233,13 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
                 </Field>
               ))}
             </div>
-            {notation && (
+            {(notation || !modbus) && (
               <div className="max-h-52 overflow-auto rounded-lg border text-[13px]">
                 <table className="w-full text-left">
                   <tbody>
                     {points.slice(0, 200).map((point, index) => (
                       <tr key={index} className="border-b border-border/60">
-                        <td className="px-2 py-0.5 font-mono">{formatAddress(point.area, point.address, 'modicon')}</td>
+                        <td className="px-2 py-0.5 font-mono">{point.at ?? formatAddress(point.area, point.address, 'modicon')}</td>
                         <td className="px-2 py-0.5">{point.name}</td>
                         <td className="px-2 py-0.5 font-mono">{point.type}</td>
                         <td className="px-2 py-0.5 font-mono">{point.scale ?? 1}</td>
@@ -218,13 +267,13 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
             {t('취소', 'Cancel')}
           </Button>
           {target && (
-            <Button variant="outline" disabled={!points.length} onClick={() => onAppend(unique(target.points))}>
+            <Button variant="outline" disabled={!points.length || familyOf(target) !== family} onClick={() => onAppend(unique(target.points))}>
               {t(`${target.name} 에 추가`, `Add to ${target.name}`)}
             </Button>
           )}
           <Button
             disabled={!points.length || !name.trim()}
-            onClick={() => onCreate(emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), notation || 'modicon')).catch((error) => setError(explain(error, language)))}
+            onClick={() => onCreate(emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon')).catch((error) => setError(explain(error, language)))}
           >
             {t(`항목 ${points.length}개로 새 맵 만들기`, `Create a map with ${points.length} points`)}
           </Button>

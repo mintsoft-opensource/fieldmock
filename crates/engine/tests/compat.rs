@@ -177,3 +177,17 @@ async fn tools_cannot_reach_a_serial_port_or_another_computer() {
     assert_eq!(saved["device"]["options"]["serial"], "/dev/ttyUSB0");
     assert_eq!(saved["device"]["protocol"], "modbus-rtu");
 }
+
+#[tokio::test]
+async fn device_options_are_checked_against_the_protocol() {
+    let map = json!({"id": "m", "name": "m", "points": [{"name": "a", "area": "holding", "address": 0, "type": "uint16"}]});
+    let (_dir, engine) = common::workspace(map).await;
+    let save = async |options: serde_json::Value| {
+        let device = json!({"id": "d", "name": "d", "map": "m", "protocol": "modbus-rtu", "options": options});
+        let request = json!({"create": true, "device": device});
+        engine.call("save_device", request, fieldmock_engine::Origin::App).await
+    };
+    assert!(save(json!({"bauds": 1})).await.unwrap_err().contains("no option named bauds"));
+    assert!(save(json!({"parity": "maybe"})).await.unwrap_err().contains("choose one of"));
+    assert!(save(json!({"baud": "19200", "parity": "even"})).await.is_ok());
+}

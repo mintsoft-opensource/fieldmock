@@ -16,6 +16,9 @@ pub struct Options {
     pub columns: Option<BTreeMap<String, usize>>,
     #[serde(default)]
     pub area: Option<Area>,
+    /// Modbus 가 아닌 주소 체계로 읽는다. 주소 열을 글자 그대로 쓰고 표기와 영역은 보지 않는다.
+    #[serde(default)]
+    pub family: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -183,9 +186,16 @@ pub fn preview(bytes: &[u8], options: &Options) -> Result<Preview, String> {
         if out.sample.len() < 5 {
             out.sample.push(record.iter().map(String::from).collect());
         }
-        let Some(notation) = options.notation else { continue };
+        let tagged = options.family.as_deref().is_some_and(|family| family != crate::MODBUS);
+        if !tagged && options.notation.is_none() {
+            continue;
+        }
         let cell = |field: &str| out.columns.get(field).and_then(|column| record.get(*column)).unwrap_or("");
-        match read_row(&cell, notation, options.area) {
+        let row = match options.notation {
+            Some(notation) if !tagged => read_place(&cell, notation, options.area),
+            _ => read_tag(&cell),
+        };
+        match row.and_then(|point| read_row(&cell, point)) {
             Ok(point) => out.points.push(point),
             Err(reason) => out.skipped.push(Skipped {
                 line: record.position().map_or(0, csv::Position::line),
@@ -223,24 +233,36 @@ fn guess_columns(headers: &[String]) -> BTreeMap<String, usize> {
     columns
 }
 
-fn read_row<'a>(cell: &impl Fn(&str) -> &'a str, notation: Notation, fallback: Option<Area>) -> Result<Point, String> {
+fn read_place<'a>(cell: &impl Fn(&str) -> &'a str, notation: Notation, fallback: Option<Area>) -> Result<Point, String> {
     let (from_address, address) = address::parse(cell("address"), notation)?;
     let area = match from_address {
         Some(area) => area,
         None if cell("area").is_empty() => fallback.unwrap_or(Area::Holding),
         None => read_area(cell("area")).ok_or_else(|| format!("unknown area \"{}\"", cell("area")))?,
     };
-    let (data_type, length) = match cell("type") {
-        "" if area.is_bit() => (DataType::Bool, None),
-        "" => (DataType::Uint16, None),
-        text => read_type(text).ok_or_else(|| format!("unknown type \"{text}\""))?,
-    };
-    let name = match cell("name") {
-        "" => format!("p{address}"),
-        name => name.to_string(),
-    };
-    let mut point = Point::new(&name, area, address, if area.is_bit() { DataType::Bool } else { data_type });
-    point.length = length;
+    let data_type = if area.is_bit() { DataType::Bool } else { DataType::Uint16 };
+    Ok(Point::new(&format!("p{address}"), area, address, data_type))
+}
+
+fn read_tag<'a>(cell: &impl Fn(&str) -> &'a str) -> Result<Point, String> {
+    match cell("address") {
+        "" => Err("the address is empty".into()),
+        at => Ok(Point::tag(at, at, DataType::Uint16)),
+    }
+}
+
+/// 자리가 정해진 항목에 나머지 열을 채운다.
+fn read_row<'a>(cell: &impl Fn(&str) -> &'a str, mut point: Point) -> Result<Point, String> {
+    if !cell("type").is_empty() {
+        let (data_type, length) = read_type(cell("type")).ok_or_else(|| format!("unknown type \"{}\"", cell("type")))?;
+        if !point.at.is_empty() || !point.area.is_bit() {
+            point.data_type = data_type;
+        }
+        point.length = length;
+    }
+    if !cell("name").is_empty() {
+        point.name = cell("name").to_string();
+    }
     if point.data_type.is_numeric() {
         point.scale = read_scale(cell("scale")).ok_or_else(|| format!("cannot read scale \"{}\"", cell("scale")))?;
         point.offset = match cell("offset") {
@@ -352,6 +374,7 @@ mod tests {
             notation: Some(notation),
             columns: None,
             area: None,
+            family: None,
         }
     }
 
@@ -390,6 +413,31 @@ mod tests {
     }
 
     #[test]
+    fn keeps_other_addresses_as_written() {
+        let text = "address,name,type,scale\nDB1.DBW0,speed,int,0.1\nDB1.DBX2.0,,bool,\n,lost,int,\n";
+        let options = Options {
+            notation: None,
+            columns: None,
+            area: None,
+            family: Some("s7".into()),
+        };
+        let out = preview(text.as_bytes(), &options).unwrap();
+        let seen: Vec<_> = out
+            .points
+            .iter()
+            .map(|p| (p.name.as_str(), p.at.as_str(), p.data_type, p.scale))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("speed", "DB1.DBW0", DataType::Int16, 0.1),
+                ("DB1.DBX2.0", "DB1.DBX2.0", DataType::Bool, 1.0)
+            ]
+        );
+        assert_eq!(out.skipped.len(), 1);
+    }
+
+    #[test]
     fn waits_for_the_notation() {
         let out = preview(
             b"address\tname\n1\ta\n",
@@ -397,6 +445,7 @@ mod tests {
                 notation: None,
                 columns: None,
                 area: None,
+                family: None,
             },
         )
         .unwrap();

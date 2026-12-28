@@ -20,6 +20,7 @@ import { readDrafts, writeDrafts } from '@/lib/drafts';
 import { explain } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
+import { type Protocol, ProtocolsProvider } from '@/lib/protocols';
 import { type BaseMap, isVariant, type MapDetails, type Point, type Snapshot } from '@/lib/types';
 
 type Tab = 'edit' | 'variants' | 'devices' | 'compare' | 'log';
@@ -36,6 +37,7 @@ export function App() {
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
+  const [protocols, setProtocols] = useState<Protocol[]>([]);
   const workspace = info?.workspace ?? null;
 
   const say = useCallback((text: string) => setMessage({ text, bad: false }), []);
@@ -58,6 +60,10 @@ export function App() {
     if (workspace && !writeDrafts(workspace, drafts))
       setMessage({ text: t('편집이 커서 임시 보관하지 못했습니다. 앱을 닫기 전에 저장하세요', 'These edits are too large to keep as a backup. Save before closing the app'), bad: true });
   }, [workspace, drafts, t]);
+
+  useEffect(() => {
+    if (workspace) call<{ protocols: Protocol[] }>('protocols').then(({ protocols }) => setProtocols(protocols), fail);
+  }, [workspace, fail]);
 
   const refresh = useCallback(async () => {
     try {
@@ -204,6 +210,7 @@ export function App() {
   ];
 
   return (
+    <ProtocolsProvider value={protocols}>
     <div className="flex h-screen flex-col">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
         <Button variant="ghost" size="sm" className="min-w-0 shrink" title={workspace} onClick={() => void openFolder(chooseWorkspace)}>
@@ -363,5 +370,6 @@ export function App() {
       </Dialog>
       <Confirm question={question} onClose={() => setQuestion(null)} />
     </div>
+    </ProtocolsProvider>
   );
 }

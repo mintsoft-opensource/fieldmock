@@ -34,7 +34,7 @@ export function Select<T extends string>({
   ...props
 }: {
   value: T;
-  options: readonly (T | { value: T; label: string })[];
+  options: readonly (T | { value: T; label: string; disabled?: boolean })[];
   onChange: (value: T) => void;
   className?: string;
   'aria-label'?: string;
@@ -43,9 +43,9 @@ export function Select<T extends string>({
   return (
     <NativeSelect className={cn('w-full', className)} value={value} onChange={(event) => onChange(event.target.value as T)} {...props}>
       {options.map((option) => {
-        const { value, label } = typeof option === 'string' ? { value: option, label: option } : option;
+        const { value, label, disabled } = typeof option === 'string' ? { value: option, label: option, disabled: false } : option;
         return (
-          <NativeSelectOption key={value} value={value}>
+          <NativeSelectOption key={value} value={value} disabled={disabled}>
             {label}
           </NativeSelectOption>
         );

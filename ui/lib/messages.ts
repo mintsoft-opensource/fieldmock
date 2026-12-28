@@ -59,6 +59,12 @@ const ERRORS: [RegExp, string][] = [
   [/^another FieldMock process holds this folder but does not answer$/, '다른 FieldMock 이 이 폴더를 쓰고 있지만 응답하지 않습니다'],
 ];
 
+/** 프로토콜 설정 칸의 이름과 도움말, 지원 범위의 한국어. 없으면 영어 그대로 보여 준다. */
+const TERMS: Record<string, string> = {};
+
+export const term = (text: string, language: Language) => (language === 'ko' ? (TERMS[text] ?? text) : text);
+export const protocolNote = (protocol: { note: string }, language: Language) => term(protocol.note, language);
+
 /** 엔진의 영어 오류를 화면 언어로 바꾼다. 모르는 오류는 그대로 보여준다. */
 export function explain(error: unknown, language: Language): string {
   const text = error instanceof Error ? error.message : String(error);

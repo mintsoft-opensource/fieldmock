@@ -9,6 +9,7 @@ import { call } from '@/lib/api';
 import { parseNumbers } from '@/lib/edit';
 import { explain, issueText } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
+import { familyOf, MODBUS, useProtocols } from '@/lib/protocols';
 import { AREAS, type Area, type DataType, type Device, type MapDetails, type Op, ORDERS, type Order, TYPES, type VariantResult } from '@/lib/types';
 
 export function Variants({
@@ -26,6 +27,13 @@ export function Variants({
 }) {
   const { t, language } = usePreferences();
   const base = details.resolved;
+  const modbus = familyOf(base) === MODBUS;
+  const all = useProtocols();
+  const protocols = useMemo(() => all.filter((protocol) => protocol.family === familyOf(base) && protocol.ready), [all, base]);
+  const memory = modbus || !!protocols[0]?.memory;
+  const canShift = modbus || !!protocols[0]?.shift;
+  const [chosen, setChosen] = useState<string | null>(null);
+  const protocol = protocols.find((protocol) => protocol.id === chosen) ?? protocols[0];
   const [shifts, setShifts] = useState('1');
   const [area, setArea] = useState<Area | ''>('');
   const [orders, setOrders] = useState<Order[]>(['CDAB']);
@@ -36,8 +44,10 @@ export function Variants({
   const [moveFrom, setMoveFrom] = useState<Area | ''>('');
   const [moveTo, setMoveTo] = useState<Area>('input');
   const [removed, setRemoved] = useState<string[]>([]);
-  const [run, setRun] = useState(true);
-  const [port, setPort] = useState('5020');
+  const [wanted, setRun] = useState(true);
+  const run = wanted && !!protocol;
+  const [typedPort, setPort] = useState<string | null>(null);
+  const port = typedPort ?? String(protocol?.defaultPort ?? 5020);
   const [preview, setPreview] = useState<VariantResult[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,16 +57,16 @@ export function Variants({
     const times = parseNumbers(scales, false);
     if (!by || !times || times.includes(0)) return null;
     const out: Op[][] = [
-      by.map((by) => ({ op: 'shift', by, ...(area && { area }) })),
-      orders.map((to) => ({ op: 'order', to })),
-      swap16 ? [{ op: 'order', to: 'BA' }] : [],
+      (canShift ? by : []).map((by) => ({ op: 'shift', by, ...(area && { area }) })),
+      (memory ? orders : []).map((to) => ({ op: 'order', to })),
+      memory && swap16 ? [{ op: 'order', to: 'BA' }] : [],
       times.map((times) => ({ op: 'scale', times })),
       from ? [{ op: 'retype', from, to }] : [],
       moveFrom ? [{ op: 'move', from: moveFrom, to: moveTo }] : [],
       removed.length ? [{ op: 'remove', points: removed }] : [],
     ];
     return out.filter((axis) => axis.length > 0);
-  }, [shifts, area, orders, swap16, scales, from, to, moveFrom, moveTo, removed]);
+  }, [shifts, area, orders, swap16, scales, from, to, moveFrom, moveTo, removed, canShift, memory]);
 
   const rev = details.rev;
   useEffect(() => {
@@ -96,7 +106,7 @@ export function Variants({
       const result = await call<{ startErrors: { id: string; error: string }[] }>('create_variants', {
         base: details.map.id,
         axes,
-        devices: run ? { port: portNumber, start: true } : null,
+        devices: run ? { port: portNumber, protocol: protocol?.id, start: true } : null,
       });
       if (result.startErrors[0]) fail(result.startErrors[0].error);
       onCreated(run);
@@ -122,14 +132,19 @@ export function Variants({
       {unsaved && <Note>{t('저장하지 않은 편집은 변형에 들어가지 않습니다. 먼저 저장하세요.', 'Unsaved edits are not part of the variants. Save first.')}</Note>}
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-x-6 gap-y-4">
-        <div className="flex gap-2">
-          <Field label={t('주소 밀기', 'Shift addresses')} hint={t('예: 1, -1, 100', 'e.g. 1, -1, 100')} className="flex-1">
-            <Input value={shifts} onChange={(event) => setShifts(event.target.value)} />
-          </Field>
-          <Field label={t('밀 영역', 'Area')} className="w-28">
-            <Select value={area} onChange={setArea} options={[{ value: '', label: t('전체', 'All') }, ...areaOptions]} />
-          </Field>
-        </div>
+        {canShift && (
+          <div className="flex gap-2">
+            <Field label={t('주소 밀기', 'Shift addresses')} hint={t('예: 1, -1, 100', 'e.g. 1, -1, 100')} className="flex-1">
+              <Input value={shifts} onChange={(event) => setShifts(event.target.value)} />
+            </Field>
+            {modbus && (
+              <Field label={t('밀 영역', 'Area')} className="w-28">
+                <Select value={area} onChange={setArea} options={[{ value: '', label: t('전체', 'All') }, ...areaOptions]} />
+              </Field>
+            )}
+          </div>
+        )}
+        {memory && (
         <fieldset className="flex flex-col gap-1.5 text-xs text-muted-foreground">
           <legend className="mb-1">{t('32·64비트 순서', '32/64-bit order')}</legend>
           <div className="flex flex-wrap gap-3">
@@ -145,6 +160,7 @@ export function Variants({
             {t('16비트도 바이트를 뒤집기 (BA)', 'Also swap the bytes of 16-bit values (BA)')}
           </label>
         </fieldset>
+        )}
         <Field label={t('정수 항목의 배율에 곱하기', 'Multiply the scale of integers')} hint={t('예: 0.1, 10', 'e.g. 0.1, 10')}>
           <Input value={scales} onChange={(event) => setScales(event.target.value)} />
         </Field>
@@ -156,6 +172,7 @@ export function Variants({
             <Select disabled={!from} value={to} onChange={setTo} options={TYPES} />
           </Field>
         </div>
+        {modbus && (
         <div className="flex gap-2">
           <Field label={t('영역 옮기기', 'Move area')} className="flex-1">
             <Select value={moveFrom} onChange={setMoveFrom} options={[{ value: '', label: any }, ...areaOptions]} />
@@ -164,6 +181,7 @@ export function Variants({
             <Select disabled={!moveFrom} value={moveTo} onChange={setMoveTo} options={AREAS} />
           </Field>
         </div>
+        )}
         <fieldset className="flex min-w-0 flex-col text-xs text-muted-foreground">
           <legend className="mb-1">{t('항목 빼기', 'Remove points')}</legend>
           <div className="flex max-h-24 flex-wrap gap-x-3 gap-y-1.5 overflow-auto">
@@ -198,9 +216,12 @@ export function Variants({
 
       <div className="flex flex-wrap items-center gap-4 border-t pt-4">
         <label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={run} onCheckedChange={setRun} />
+          <Checkbox checked={run && !!protocol} disabled={!protocol} onCheckedChange={setRun} />
           {t('기기도 만들어 바로 실행', 'Also create devices and start them')}
         </label>
+        {run && protocols.length > 1 && (
+          <Select className="w-44" aria-label={t('프로토콜', 'Protocol')} value={protocol?.id ?? ''} onChange={setChosen} options={protocols.map((protocol) => ({ value: protocol.id, label: protocol.name }))} />
+        )}
         {run && (
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
             {t('포트', 'Port')}

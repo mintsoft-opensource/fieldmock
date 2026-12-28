@@ -37,6 +37,7 @@ function newSource(kind: SourceKind, old: Source | undefined, point: Point): Sou
 export function Inspector({
   point,
   editable,
+  memory,
   view,
   device,
   onChange,
@@ -44,6 +45,8 @@ export function Inspector({
 }: {
   point: Point;
   editable: boolean;
+  /** 바이트 위치가 뜻을 가지는 주소 체계인지 */
+  memory: boolean;
   view: PointView | undefined;
   device: Device | undefined;
   onChange: (fields: Partial<Point>) => void;
@@ -51,6 +54,8 @@ export function Inspector({
 }) {
   const { t } = usePreferences();
   const { source } = point;
+  // Modbus 가 아닌 항목에는 영역이 없다
+  const area = point.at === undefined ? point.area : null;
   const kinds = point.type === 'string' ? (['fixed'] as const) : SOURCES;
   const number = (label: string, value: number | undefined, commit: (value: number) => void) => (
     <Field label={label} className="w-24">
@@ -74,11 +79,11 @@ export function Inspector({
         <Field label={t('설명', 'Description')} className="min-w-40 flex-1">
           <CommitInput className="border-input" disabled={!editable} value={point.description ?? ''} onCommit={(description) => onChange({ description })} />
         </Field>
-        {!isBitArea(point) || point.area === 'coil' ? (
+        {!isBitArea(point) || area === 'coil' ? (
           <Field label={t('클라이언트 쓰기', 'Client writes')} className="w-28">
             <Select
-              disabled={!editable || point.area === 'input'}
-              value={point.area === 'input' ? 'r' : (point.access ?? 'rw')}
+              disabled={!editable || area === 'input'}
+              value={area === 'input' ? 'r' : (point.access ?? 'rw')}
               options={[
                 { value: 'rw', label: t('허용', 'Allowed') },
                 { value: 'r', label: t('거부', 'Refused') },
@@ -89,7 +94,7 @@ export function Inspector({
         ) : null}
         {isNumeric(point.type) && number(t('오프셋', 'Offset'), point.offset, (offset) => onChange({ offset }))}
         {point.type === 'string' && number(t('바이트 길이', 'Bytes'), point.length, (length) => Number.isInteger(length) && length > 0 && length <= 250 && onChange({ length }))}
-        {(point.type === 'int8' || point.type === 'uint8') && (
+        {memory && (point.type === 'int8' || point.type === 'uint8') && (
           <Field label={t('바이트 위치', 'Byte')} className="w-24">
             <Select
               disabled={!editable}
