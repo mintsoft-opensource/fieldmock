@@ -17,7 +17,7 @@ use crate::bank::{Bank, Fault, Slot};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
-mod clock;
+pub mod clock;
 
 const HEADER: usize = 20;
 const MAX_MESSAGE: usize = 9999;
