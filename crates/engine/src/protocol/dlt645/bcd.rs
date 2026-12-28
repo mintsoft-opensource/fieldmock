@@ -53,7 +53,7 @@ pub fn encode(raw: i128, size: usize) -> Vec<u8> {
         .map(|_| {
             let pair = (rest % 100) as u8;
             rest /= 100;
-            pair / 10 << 4 | pair % 10
+            ((pair / 10) << 4) | (pair % 10)
         })
         .collect();
     if let Some(top) = bytes.last_mut().filter(|_| raw < 0) {
