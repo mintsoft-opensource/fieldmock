@@ -62,4 +62,4 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
-      - run: uv run --no-project --with pymodbus==3.17.0 --with mcp==2.4.1 python tests/interop.py target/debug/fieldmock
+      - run: uv run --no-project --python 3.13 --with pymodbus==3.17.0 --with mcp==2.4.1 python tests/interop.py target/debug/fieldmock

@@ -15,7 +15,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pymodbus.client import ModbusTcpClient
 
-BINARY = str(Path(sys.argv[1]).resolve())
+BINARY = str(Path(sys.argv[1]).with_suffix(".exe" if os.name == "nt" else "").resolve())
 
 
 def field(value, *names):
