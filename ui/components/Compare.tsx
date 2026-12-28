@@ -7,11 +7,12 @@ import { Empty, Field, Note, Select } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { causeSides } from '@/lib/address';
 import { call } from '@/lib/api';
 import { protocolOf, rootOf } from '@/lib/devices';
 import { usePreferences } from '@/lib/preferences';
 import { familyOf, useProtocols } from '@/lib/protocols';
-import type { Cause, Report, ReportRow, Snapshot } from '@/lib/types';
+import type { BaseMap, Cause, MapDetails, Report, ReportRow, Snapshot } from '@/lib/types';
 
 type Translate = (ko: string, en: string) => string;
 /** wire: 요청을 보내 읽음, store: 두 맵만 비교, file: 수집기가 읽은 값 */
@@ -24,6 +25,8 @@ interface Result {
   label: string;
   time: string;
   ways: Record<string, Way>;
+  /** 읽는 쪽 맵. 주소를 이 맵의 표기로 보여 준다 */
+  map: BaseMap | null;
 }
 
 export function Compare({
@@ -71,7 +74,9 @@ export function Compare({
     try {
       const report = await (mode === 'map' ? call<Report>('verify', { reader, devices: targets.map((device) => device.config.id) }) : call<Report>('compare_readings', { text }));
       const ways: Record<string, Way> = Object.fromEntries((snapshot?.devices ?? []).map(({ config }) => [config.id, mode === 'file' ? 'file' : (protocolOf(protocols, config)?.verify ?? 'store')]));
+      const read = mode === 'map' ? (await call<MapDetails>('get_map', { id: reader })).resolved : null;
       setResult({
+        map: read,
         report,
         key,
         ways,
@@ -90,7 +95,7 @@ export function Compare({
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-end gap-3 border-b px-3 py-2">
-        <Field label={t('방법', 'Method')} className="w-52">
+        <Field label={t('방법', 'Method')} className="w-44">
           <Select
             value={mode}
             onChange={setMode}
@@ -102,10 +107,10 @@ export function Compare({
         </Field>
         {mode === 'map' ? (
           <>
-            <Field label={t('읽는 쪽 맵 (수집기 설정)', "Reading map (the collector's setup)")} className="w-52">
+            <Field label={t('읽는 쪽 맵 (수집기 설정)', 'Reading map')} className="w-44">
               <Select value={reader} onChange={onReader} options={maps.map((map) => ({ value: map.id, label: map.name }))} />
             </Field>
-            <Field label={t('읽을 기기', 'Devices to read')} className="w-60">
+            <Field label={t('읽을 기기', 'Devices to read')} className="w-52">
               <Select
                 value={target}
                 onChange={(id) => onTargets(id ? (id === '*' ? chosen : [id]) : null)}
@@ -206,7 +211,7 @@ function Results({ result, stale, all, onAll, onDevice }: { result: Result; stal
                 {{ wire: t('실제로 요청해 읽음', 'Read over the network'), store: t('맵끼리 비교 (통신하지 않음)', 'Maps compared, no communication'), file: t('수집기 값', 'Collector values') }[way]}
               </span>
               <span className="ml-auto font-mono text-xs text-muted-foreground">
-                {device.matched}/{device.total}
+                {device.matched - device.coincidences}/{device.total}
               </span>
               <button className="text-xs underline underline-offset-2" onClick={() => onDevice(device.device)}>
                 {t('기기 보기', 'Open device')}
@@ -229,7 +234,7 @@ function Results({ result, stale, all, onAll, onDevice }: { result: Result; stal
                       <tr key={row.point} className="h-[30px] border-t border-border/60">
                         <td className="px-3">{row.point}</td>
                         <td className={cn('px-3 whitespace-nowrap', row.status === 'match' ? (row.causes.length ? 'text-warning' : 'text-success') : 'text-destructive')}>{statusText(row, way, t)}</td>
-                        <td className="px-3">{causeText(row, t)}</td>
+                        <td className="px-3">{causeText(row, result.map, t)}</td>
                         <td className="px-3 font-mono">{row.expected ?? '—'}</td>
                         <td className="px-3 font-mono">{row.actual ?? '—'}</td>
                       </tr>
@@ -255,10 +260,13 @@ function statusText(row: ReportRow, way: Way, t: Translate): string {
   return { match: t('일치', 'Match'), mismatch: t('값이 다름', 'Wrong value'), exception: t('오류 응답', 'Error reply'), timeout: t('응답 없음', 'No reply'), unpaired: t('짝 없음', 'Unpaired') }[row.status];
 }
 
-function causeText(row: ReportRow, t: Translate): string {
+function causeText(row: ReportRow, map: BaseMap | null, t: Translate): string {
   if (row.detail === 'missingInDevice') return t('기기 맵에 없는 항목', 'Not in the device map');
   if (row.detail === 'missingInReader') return t('읽는 쪽에 없는 항목', 'Not read by the collector');
-  const one = (cause: Cause) => t(`${kindName(cause.kind, t)}: 읽는 쪽 ${cause.reader} / 기기 ${cause.device}`, `${cause.kind}: collector ${cause.reader} / device ${cause.device}`);
+  const one = (cause: Cause) => {
+    const [reader, device] = causeSides(cause, row.causes, map, row.point);
+    return t(`${kindName(cause.kind, t)}: 읽는 쪽 ${reader} / 기기 ${device}`, `${cause.kind}: collector ${reader} / device ${device}`);
+  };
   const causes = row.causes.map(one).join(' · ');
   if (causes) return row.certain ? causes : t(`추정: ${causes}`, `Likely: ${causes}`);
   return row.status === 'mismatch' ? t('원인을 찾지 못했습니다', 'No cause found') : (row.detail ?? '');

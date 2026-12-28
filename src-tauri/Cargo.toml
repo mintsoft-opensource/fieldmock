@@ -1,6 +1,6 @@
 [package]
 name = "fieldmock-app"
-description = "Desktop app for simulating Modbus devices with any memory map"
+description = "Desktop app for simulating industrial devices with any memory map"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

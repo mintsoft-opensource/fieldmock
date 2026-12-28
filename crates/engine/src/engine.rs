@@ -249,12 +249,15 @@ struct Variants {
     preview: bool,
 }
 
-/// 변형에서 달라진 첫 항목. 화면이 'D100 → D101' 처럼 보여 준다.
+/// 변형에서 가장 많이 달라진 항목. 화면이 'D100 → D101' 처럼 보여 준다.
 fn example(base: &Map, variant: &Map) -> Option<Json> {
-    base.points.iter().find_map(|point| {
-        let causes = differences(base, point, variant, variant.point(&point.name)?);
-        (!causes.is_empty()).then(|| json!({"point": point.name, "causes": causes}))
-    })
+    let changed = base
+        .points
+        .iter()
+        .rev()
+        .filter_map(|point| Some((point, differences(base, point, variant, variant.point(&point.name)?))));
+    let (point, causes) = changed.max_by_key(|(_, causes)| causes.len())?;
+    (!causes.is_empty()).then(|| json!({"point": point.name, "causes": causes}))
 }
 
 #[derive(Deserialize)]
@@ -571,7 +574,8 @@ impl Engine {
                     device = Some(config.clone());
                     devices.push(config);
                 }
-                created.push(json!({"id": id, "label": combo.label, "issues": issues, "error": error, "device": device, "example": example}));
+                created
+                    .push(json!({"id": id, "label": combo.label, "issues": issues, "error": error, "device": device, "example": example}));
                 docs.push((doc, issues));
             }
             if devices.len() > MAX_DEVICES {

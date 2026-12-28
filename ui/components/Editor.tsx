@@ -12,6 +12,7 @@ import { change, type Draft, isBitArea, isDirty, isMultiWord, isNumeric, nextPoi
 import { explain, issueText } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
+import { addressHelp } from '@/lib/protocol-text';
 import { familyOf, MODBUS, useProtocols } from '@/lib/protocols';
 import { AREAS, type BaseMap, type Device, type Issue, isVariant, type MapDetails, type Notation, NOTATIONS, ORDERS, ORDERS16, type Order, type Point, type PointView, TYPES } from '@/lib/types';
 
@@ -254,15 +255,12 @@ export function Editor(props: {
           <Note action={<Button size="sm" variant="ghost" onClick={() => setPasted(null)}>{t('닫기', 'Dismiss')}</Button>}>{pasted}</Note>
         )}
         {!modbus && family[0] && (
-          <p className="text-xs text-muted-foreground">
-            <span className="text-foreground">{family.map((protocol) => protocol.name).join(' · ')}</span> {t('주소', 'addresses')}: <span className="font-mono select-text">{family[0].address}</span>
-            {family[0].examples.length > 0 && (
-              <>
-                {' '}
-                {t('예', 'e.g.')} <span className="font-mono text-foreground select-text">{family[0].examples.join('  ')}</span>
-              </>
-            )}
-          </p>
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">
+              {t('주소 예', 'Addresses')} <span className="font-mono text-foreground">{family[0].examples.join('  ')}</span>
+            </summary>
+            <p className="mt-1 text-foreground select-text">{addressHelp(family[0], language)}</p>
+          </details>
         )}
         {isVariant(doc) && (
           <Note tone="info">

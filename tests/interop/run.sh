@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# 다른 사람이 만든 클라이언트로 기기를 읽고 쓴다. 실행: tests/interop/run.sh target/debug/fieldmock [이름...]
+# 건너뛴 검사도 실패로 본다.
+set -u
+cd "$(dirname "$0")/../.."
+binary=$1
+shift
+failed=()
+
+check() { # 이름 파이썬버전 [패키지...]
+  local name=$1 python=$2 with=() log
+  shift 2
+  for package in "$@"; do with+=(--with "$package"); done
+  if ((${#only[@]})) && [[ ! " ${only[*]} " == *" $name "* ]]; then return; fi
+  log=$(uv run -q --no-project --python "$python" ${with[@]+"${with[@]}"} python "tests/interop/$name.py" "$binary" 2>&1)
+  if [[ $? -ne 0 || $log == *skipped* ]]; then
+    printf 'FAIL %s\n%s\n' "$name" "$(tail -20 <<<"$log")"
+    failed+=("$name")
+  else
+    printf 'ok   %s %s\n' "$name" "$*"
+  fi
+}
+
+only=("$@")
+check modbus_serial 3.13 pymodbus==3.17.0
+check s7 3.12 python-snap7==2.0.2
+check ads 3.13 pyads==3.6.0
+check mc 3.13 pymcprotocol==0.3.0
+check fins 3.13 fins==1.0.5
+check enip 3.13 pylogix==1.1.8 pycomm3==1.2.16
+check iec104 3.13 c104==3.0.1
+check dnp3 3.13 dnp3py==0.6.0
+check iec61850 3.13 py61850==0.6.0
+check bacnet 3.13 bacpypes3==0.2.2
+check opcua 3.13 asyncua==3.0.1
+check dds 3.13 cyclonedds==11.1.1
+check mqtt 3.13 paho-mqtt==2.1.0 amqtt==0.12.2
+check sparkplug 3.10 mqtt-spb-wrapper==2.1.2
+check sparkplug 3.13 pysparkplug==0.6.1 amqtt==0.12.2
+check coap 3.13 aiocoap==0.4.18
+check http_json 3.13 requests==2.34.2
+check mtconnect 3.13 requests==2.34.2 xmlschema==4.3.2
+check dlt645 3.13 dlt645==3.2.0
+check dlt698 3.13 dlt698==1.1.0
+check focas 3.13
+check custom 3.13
+
+((${#failed[@]} == 0)) || { echo "failed: ${failed[*]}"; exit 1; }

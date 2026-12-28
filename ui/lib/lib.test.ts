@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAddress, parseAddress } from './address';
+import { causeSides, formatAddress, parseAddress } from './address';
 import { change, isDirty, nextPoint, parseNumbers, parsePaste, redo, slug, startDraft, tidyPoint, undo } from './edit';
 import { explain } from './messages';
 import { NOTATIONS, type BaseMap, type Point } from './types';
@@ -60,4 +60,13 @@ describe('messages', () => {
     expect(explain('something new', 'ko')).toBe('something new');
     expect(explain('something new', 'en')).toBe('something new');
   });
+});
+
+it('비교 원인의 주소를 맵의 표기로 바꾼다', () => {
+  const map = { id: 'a', name: 'a', notation: 'modicon', unmapped: 'error', order: 'ABCD', points: [{ name: 'v', area: 'holding', address: 0, type: 'uint16' }] } as const;
+  const address = { kind: 'address', reader: '0', device: '1' };
+  expect(causeSides(address, [address], map as never, 'v')).toEqual(['40001', '40002']);
+  expect(causeSides(address, [address, { kind: 'area', reader: 'holding', device: 'input' }], map as never, 'v')).toEqual(['40001', '30002']);
+  const tag = { kind: 'address', reader: 'D100', device: 'D101' };
+  expect(causeSides(tag, [tag], map as never, 'v')).toEqual(['D100', 'D101']);
 });

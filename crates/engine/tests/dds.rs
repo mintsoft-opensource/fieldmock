@@ -158,7 +158,7 @@ async fn only_the_app_can_add_it_and_a_domain_holds_several() {
         .call("save_device", device("d3", json!({"domain": 233})), Origin::App)
         .await
         .unwrap_err();
-    assert_eq!(error, "the DDS domain id must be 0 to 232");
+    assert!(error.contains("is outside 0 to 232"), "{error}");
     call(&engine, "save_device", device("d4", json!({"network": "nowhere"}))).await;
     let error = engine.call("start_device", json!({"id": "d4"}), Origin::App).await.unwrap_err();
     assert_eq!(error, "\"nowhere\" is not an IP address");

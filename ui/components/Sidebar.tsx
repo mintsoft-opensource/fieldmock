@@ -42,13 +42,13 @@ export function Sidebar(props: {
 
   return (
     <aside className="flex w-[168px] shrink-0 flex-col border-r min-[1100px]:w-[216px]">
-      <div className="flex gap-1.5 p-2">
-        <Button size="sm" className="flex-1" onClick={props.onNew}>
+      <div className="flex gap-1 p-2">
+        <Button size="sm" className="min-w-0 flex-1 px-1.5" onClick={props.onNew}>
           <PlusIcon />
           {t('새 맵', 'New map')}
         </Button>
-        <Button size="sm" variant="outline" onClick={props.onImport}>
-          <FileUpIcon />
+        <Button size="sm" variant="outline" className="px-1.5" title={t('CSV 가져오기', 'Import CSV')} onClick={props.onImport}>
+          <FileUpIcon className="hidden min-[1100px]:block" />
           CSV
         </Button>
       </div>

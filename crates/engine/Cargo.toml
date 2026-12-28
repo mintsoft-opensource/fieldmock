@@ -1,6 +1,6 @@
 [package]
 name = "fieldmock-engine"
-description = "Modbus TCP devices, workspace files and the control API for FieldMock"
+description = "Simulated devices for 31 industrial protocols, workspace files and the control API of FieldMock"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

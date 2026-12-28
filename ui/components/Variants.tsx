@@ -6,13 +6,14 @@ import { kindName } from '@/components/Compare';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { causeSides } from '@/lib/address';
 import { call } from '@/lib/api';
 import { canBatch, placeOf, protocolOf, unitOf } from '@/lib/devices';
 import { parseNumbers } from '@/lib/edit';
 import { explain, issueText } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
 import { familyOf, MODBUS, useProtocols } from '@/lib/protocols';
-import { AREAS, type Area, type DataType, type Device, type MapDetails, type Op, ORDERS, type Order, TYPES, type VariantResult } from '@/lib/types';
+import { AREAS, type Area, type BaseMap, type DataType, type Device, type MapDetails, type Op, ORDERS, type Order, TYPES, type VariantResult } from '@/lib/types';
 
 export function Variants({
   details,
@@ -223,10 +224,10 @@ export function Variants({
                 {t(`만들 변형 ${variants.length}개`, `${variants.length} variant(s) to create`)}
                 {broken > 0 && <span className="text-destructive"> · {t(`${broken}개는 문제가 있어 실행되지 않습니다`, `${broken} have problems and will not run`)}</span>}
               </h2>
-              <Table variants={variants} />
+              <Table variants={variants} base={base} />
             </>
           ) : created ? (
-            <Created variants={created.variants} devices={devices} onDevices={onDevices} onCompare={onCompare} />
+            <Created base={base} variants={created.variants} devices={devices} onDevices={onDevices} onCompare={onCompare} />
           ) : (
             !problem && (
               <p className="text-[13px] text-muted-foreground">
@@ -253,14 +254,14 @@ export function Variants({
         )}
         {!batch && protocol && <span className="text-xs text-muted-foreground">{t('이 프로토콜은 기기마다 접속 설정이 필요해 기기 화면에서 추가해야 합니다', 'This protocol needs settings for each device, so add them in the device view')}</span>}
         <Button className="ml-auto" disabled={busy || !fresh || !variants.length || unsaved} onClick={() => void create()}>
-          {run ? t(`변형 ${variants.length}개 만들고 실행`, `Create and start ${variants.length}`) : t(`변형 ${variants.length}개 만들기`, `Create ${variants.length}`)}
+          {!variants.length ? t('변형 만들기', 'Create variants') : run ? t(`변형 ${variants.length}개 만들고 실행`, `Create and start ${variants.length}`) : t(`변형 ${variants.length}개 만들기`, `Create ${variants.length}`)}
         </Button>
       </div>
     </div>
   );
 }
 
-function Table({ variants, devices, onDevice }: { variants: VariantResult[]; devices?: Device[]; onDevice?: (id: string) => void }) {
+function Table({ variants, base, devices, onDevice }: { variants: VariantResult[]; base: BaseMap; devices?: Device[]; onDevice?: (id: string) => void }) {
   const { t, language } = usePreferences();
   const protocols = useProtocols();
   return (
@@ -291,7 +292,7 @@ function Table({ variants, devices, onDevice }: { variants: VariantResult[]; dev
                   ) : (
                     example && (
                       <>
-                        {example.point}: {example.causes.map((cause) => `${kindName(cause.kind, t)} ${cause.reader} → ${cause.device}`).join(', ')}
+                        {example.point}: {example.causes.map((cause) => `${kindName(cause.kind, t)} ${causeSides(cause, example.causes, base, example.point).join(' → ')}`).join(', ')}
                       </>
                     )
                   )}
@@ -321,13 +322,13 @@ function Table({ variants, devices, onDevice }: { variants: VariantResult[]; dev
 }
 
 /** 만든 자리에 결과를 남겨, 실행하지 못한 기기와 다음에 할 일을 바로 볼 수 있게 한다. */
-function Created({ variants, devices, onDevices, onCompare }: { variants: VariantResult[]; devices: Device[]; onDevices: (id: string | null) => void; onCompare: (ids: string[]) => void }) {
+function Created({ base, variants, devices, onDevices, onCompare }: { base: BaseMap; variants: VariantResult[]; devices: Device[]; onDevices: (id: string | null) => void; onCompare: (ids: string[]) => void }) {
   const { t } = usePreferences();
   const running = devices.filter((device) => device.running && variants.some((variant) => variant.device?.id === device.config.id)).map((device) => device.config.id);
   return (
     <>
       <h2 className="text-sm font-semibold">{t(`변형 ${variants.length}개를 만들었습니다. 실행 중인 기기 ${running.length}대`, `Created ${variants.length} variant(s), ${running.length} device(s) running`)}</h2>
-      <Table variants={variants} devices={devices} onDevice={onDevices} />
+      <Table variants={variants} base={base} devices={devices} onDevice={onDevices} />
       <div className="flex flex-wrap gap-2">
         <Button disabled={!running.length} onClick={() => onCompare(running)}>
           {t('기준 맵으로 비교', 'Compare with the base map')}
