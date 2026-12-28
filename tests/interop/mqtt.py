@@ -116,23 +116,28 @@ def outside_broker(port):
         thread.join(5)
 
 
-port = free_port()
-login = {"username": "scada", "password": "pw"}
-device = {"id": "d1", "name": "D1", "map": "line", "protocol": "mqtt", "port": port, "options": {"qos": "1", "intervalMs": 200, **login}}
-with simulator([MAP], [device]):
-    retained = read_and_write(port, 1, **login)
-    assert retained, "a new subscriber did not get retained values"
-print("mqtt: paho-mqtt read and wrote through the built-in broker")
+def main():
+    port = free_port()
+    login = {"username": "scada", "password": "pw"}
+    device = {"id": "d1", "name": "D1", "map": "line", "protocol": "mqtt", "port": port, "options": {"qos": "1", "intervalMs": 200, **login}}
+    with simulator([MAP], [device]):
+        retained = read_and_write(port, 1, **login)
+        assert retained, "a new subscriber did not get retained values"
+    print("mqtt: paho-mqtt read and wrote through the built-in broker")
 
-try:
-    import amqtt  # noqa: F401
-except ImportError as error:
-    print(f"mqtt: skipped the outside broker, aMQTT cannot be loaded: {error}")
-    sys.exit(0)
+    try:
+        import amqtt  # noqa: F401
+    except ImportError as error:
+        print(f"mqtt: skipped the outside broker, aMQTT cannot be loaded: {error}")
+        return
 
-port = free_port()
-options = {"transport": "client", "target": f"127.0.0.1:{port}", "qos": "1", "intervalMs": 200}
-device = {"id": "d1", "name": "D1", "map": "line", "protocol": "mqtt", "options": options}
-with outside_broker(port), simulator([MAP], [device]):
-    read_and_write(port, 1)
-print("mqtt: paho-mqtt read and wrote FieldMock through an aMQTT broker")
+    port = free_port()
+    options = {"transport": "client", "target": f"127.0.0.1:{port}", "qos": "1", "intervalMs": 200}
+    device = {"id": "d1", "name": "D1", "map": "line", "protocol": "mqtt", "options": options}
+    with outside_broker(port), simulator([MAP], [device]):
+        read_and_write(port, 1)
+    print("mqtt: paho-mqtt read and wrote FieldMock through an aMQTT broker")
+
+
+if __name__ == "__main__":
+    main()

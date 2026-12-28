@@ -1,15 +1,11 @@
 """Reads and writes FieldMock over HTTP with requests.
+The file is not called http.py because that would hide the standard http module from every script here.
 
 cargo build -p fieldmock-cli
-uv run --no-project --python 3.13 --with requests==2.34.2 python tests/interop/http.py target/debug/fieldmock
+uv run --no-project --python 3.13 --with requests==2.34.2 python tests/interop/http_json.py target/debug/fieldmock
 """
 
 import sys
-from pathlib import Path
-
-# 이 파일의 이름이 표준 라이브러리의 http 를 가리지 않게 폴더를 경로의 끝으로 옮긴다
-folder = str(Path(__file__).parent)
-sys.path = [entry for entry in sys.path if entry != folder] + [folder]
 
 try:
     import requests
