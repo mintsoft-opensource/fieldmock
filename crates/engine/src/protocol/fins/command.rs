@@ -112,10 +112,7 @@ impl Place {
             return Err(READ_ONLY);
         }
         if !self.bits {
-            cells = data
-                .chunks_exact(2)
-                .map(|pair| pair.iter().fold(0, |word, byte| word << 8 | u16::from(*byte)))
-                .collect();
+            cells = data.as_chunks().0.iter().map(|pair| u16::from_be_bytes(*pair)).collect();
         } else {
             if let Some(names) = self.flags(bank, count) {
                 let refused = names.iter().find(|(_, writable)| !writable);
