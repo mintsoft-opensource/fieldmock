@@ -255,9 +255,10 @@ pub async fn run(
         child.stderr.take().expect("piped"),
     );
     let complaint = tokio::spawn(async move {
-        let mut text = String::new();
-        let _ = errors.read_to_string(&mut text).await;
-        text
+        // 윈도우의 명령 껍데기는 UTF-8 이 아닌 글자로 말하기도 한다
+        let mut text = Vec::new();
+        let _ = errors.read_to_end(&mut text).await;
+        String::from_utf8_lossy(&text).into_owned()
     });
     let work = async {
         let _ = input.write_all(prompt.as_bytes()).await;

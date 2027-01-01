@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { formatAddress } from '@/lib/address';
 import { call } from '@/lib/api';
-import { isStale, newDevice, protocolOf } from '@/lib/devices';
+import { isStale, newDevice, protocolOf, revisionOf } from '@/lib/devices';
 import { explain } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
@@ -67,6 +67,7 @@ export function Devices({ snapshot, server, map, wanted, refresh, ask, fail, onS
             key={server.config.id}
             device={server}
             map={snapshot?.maps.find((other) => other.id === server.config.map)}
+            rev={revisionOf(snapshot?.maps ?? [], server.config.map)}
             refresh={refresh}
             fail={fail}
             onEdit={() => setForm({ create: false, device: server.config })}
@@ -101,7 +102,7 @@ export function Devices({ snapshot, server, map, wanted, refresh, ask, fail, onS
   );
 }
 
-function Details({ device, map, refresh, fail, onEdit, onDelete }: { device: Device; map: MapSummary | undefined; refresh: () => Promise<void>; fail: (error: unknown) => void; onEdit: () => void; onDelete: () => void }) {
+function Details({ device, map, rev, refresh, fail, onEdit, onDelete }: { device: Device; map: MapSummary | undefined; /** 기준 맵까지 이은 버전 */ rev: string; refresh: () => Promise<void>; fail: (error: unknown) => void; onEdit: () => void; onDelete: () => void }) {
   const { t, language } = usePreferences();
   const { config } = device;
   const protocol = protocolOf(useProtocols(), config);
@@ -115,7 +116,6 @@ function Details({ device, map, refresh, fail, onEdit, onDelete }: { device: Dev
   const [busy, setBusy] = useState(false);
   usePoll(async () => setPoints((await call<{ points: PointView[] }>('read_points', { id: config.id })).points), 500, device.running);
 
-  const rev = map?.rev;
   useEffect(() => {
     let current = true;
     call<MapDetails>('get_map', { id: config.map }).then(

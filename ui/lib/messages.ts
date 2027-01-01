@@ -24,6 +24,7 @@ export const ISSUES: Record<string, string> = {
 export const ERRORS: [RegExp, string][] = [
   [/^the attachments are too large$/, '첨부가 너무 큽니다. 필요한 파일만 넣으세요'],
   [/^the device did not take the value$/, '서버가 이 값을 받아들이지 않았습니다'],
+  [/^the value was sent, but the device has not reported it back$/, '값을 보냈지만 기기가 바뀐 값을 아직 알려 오지 않았습니다'],
   [/^the reply is too large$/, '서버의 응답이 너무 큽니다'],
   [/^the meter counts in (.+), not (.+)$/, '계량기의 단위는 $1 인데 맵에는 $2 (으)로 적혀 있습니다'],
   [/^(.+): only ASCII letters, digits and symbols can be written$/, '$1: 영문, 숫자, 기호만 쓸 수 있습니다'],

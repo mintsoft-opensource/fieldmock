@@ -289,16 +289,7 @@ impl Poll {
         let point = &self.map.points[index];
         let linked = self.client.local().is_some();
         let mut result = once(&mut self.client, point, slot, values).await;
-        use protocol::cjt188::client::OTHER_UNIT;
-        use protocol::gb28181::client::{NO_ALARM, NO_ANSWER};
-        let nothing = [
-            protocol::openprotocol::client::NOTHING_YET,
-            NO_ALARM,
-            NO_ANSWER,
-            crate::client::NOT_TAKEN,
-        ];
-        // 접속은 되어 있고 올 것이 아직 오지 않았다
-        let waiting = matches!(&result, Err(Failure::Io(text)) if nothing.contains(&text.as_str()) || text.starts_with(OTHER_UNIT));
+        let waiting = matches!(&result, Err(Failure::Io(text)) if answered(text));
         if linked && matches!(result, Err(Failure::Io(_))) && !waiting {
             // 서버를 껐다 켜면 전에 맺은 연결은 끊겨 있다. 같은 값을 다시 써도 결과는 같다.
             result = once(&mut self.client, point, slot, values).await;
@@ -307,6 +298,19 @@ impl Poll {
         self.frames.push((self.client.sent.clone(), self.client.received.clone()));
         result
     }
+}
+
+/// 접속은 되어 있고, 기기가 거절했거나 올 것이 아직 오지 않았다는 까닭인가
+pub fn answered(reason: &str) -> bool {
+    use protocol::gb28181::client::{NO_ALARM, NO_ANSWER};
+    let known = [
+        protocol::openprotocol::client::NOTHING_YET,
+        NO_ALARM,
+        NO_ANSWER,
+        crate::client::NOT_TAKEN,
+        crate::client::UNCONFIRMED,
+    ];
+    known.contains(&reason) || reason.starts_with(protocol::cjt188::client::OTHER_UNIT)
 }
 
 /// `slot` 이 있으면 그 자리로, 없으면 Modbus 주소로 읽고 쓴다

@@ -332,9 +332,24 @@ fn free(folder: &Path, name: &str) -> PathBuf {
 /// 어느 운영체제에서나 파일 이름이 되게 한다
 fn clean(name: &str) -> String {
     let safe = |c: char| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c };
-    let name: String = name.chars().map(safe).take(120).collect();
-    let name = name.trim().trim_end_matches('.');
-    if name.is_empty() { "_".into() } else { name.into() }
+    let name: String = name.chars().map(safe).collect();
+    let name = shorten(name.trim().trim_end_matches('.'));
+    if name.is_empty() { "_".into() } else { name }
+}
+
+/// 이름은 255바이트까지인 곳이 많고 뒤에 번호나 `.csv` 가 더 붙는다. 종류를 알아보게 확장자는 남긴다
+fn shorten(name: &str) -> String {
+    const MOST: usize = 120;
+    if name.len() <= MOST {
+        return name.into();
+    }
+    let kind = name
+        .rfind('.')
+        .filter(|at| *at > 0 && name.len() - at <= 12)
+        .map_or("", |at| &name[at..]);
+    let stem = &name[..name.len() - kind.len()];
+    let end = stem.floor_char_boundary(MOST - kind.len());
+    format!("{}{kind}", stem[..end].trim_end())
 }
 
 /// 압축 안의 경로를 이름들로 나눈다. 밖으로 나가는 경로와 쓸모없는 파일이면 `None`
@@ -563,6 +578,14 @@ mod tests {
         assert!(bytes.len() < 1 << 20);
         let (_folder, told) = placed("m.zip", &bytes);
         assert_eq!(told.unwrap_err(), TOO_LARGE);
+    }
+
+    #[test]
+    fn a_long_name_keeps_its_kind() {
+        let long = clean(&format!("{}.xlsx", "가".repeat(200)));
+        assert!(long.len() <= 120 && long.ends_with("가.xlsx"), "{long}");
+        assert!(clean(&"가".repeat(200)).len() <= 120);
+        assert_eq!(clean("short.zip"), "short.zip");
     }
 
     #[test]

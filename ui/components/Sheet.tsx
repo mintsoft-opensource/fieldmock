@@ -147,32 +147,39 @@ export function Sheet({
   const word = (value: number) => (raw === 'hex' ? value.toString(16).toUpperCase().padStart(4, '0') : raw === 'bin' ? value.toString(2).padStart(16, '0').replace(/(.{8})/, '$1 ') : String(value));
 
   const crowded = (name: string, type: DataType, other: string) => t('{0} 을(를) {1} 로 바꿀 수 없습니다. 다음 주소를 {2} 이(가) 쓰고 있습니다. 두 칸을 함께 선택하거나 {2} 을(를) 먼저 옮기세요', '{0} cannot become {1} because {2} uses the next address. Select both cells, or move {2} first', [name, type, other]);
-  /** 주소별 값을 한 번에 넣는다. 넣은 수를 돌려준다. */
-  const put = async (values: [number, string][], kind: DataType | undefined = wanted || undefined) => {
+  /** 주소별 값을 한 번에 넣는다. 맵에 적을 값은 하나라도 틀리면 아무것도 넣지 않는다. */
+  const put = async (values: [number, string][], kind: DataType | undefined = wanted || undefined): Promise<{ done: number; failed: boolean }> => {
     const drafts: [number, string][] = [];
-    let done = 0;
+    const writes: [string, string][] = [];
     for (const [address, value] of values) {
       const point = points[slots.get(address)?.[0]?.index ?? -1];
       // 지금 타입에 담을 수 없는 값은 맵에서 타입부터 키워야 한다
-      if (!live || !point || !viewOf(point) || (editable && typeFor(point, value) !== point.type)) {
-        drafts.push([address, value]);
-        continue;
-      }
+      if (!live || !point || !viewOf(point) || (editable && typeFor(point, value) !== point.type)) drafts.push([address, value]);
       // 여러 레지스터를 쓰는 항목은 첫 칸에서만 바꾼다
-      if (slots.get(address)![0]!.offset && values.length > 1) continue;
+      else if (!slots.get(address)![0]!.offset || values.length === 1) writes.push([point.name, value]);
+    }
+    // 기기에 하나씩 쓰는 동안 고친 것을 덮지 않게 맵부터 고친다
+    let done = drafts.length && editable ? draw(drafts, values.length > 1, kind) : 0;
+    if (done === null) return { done: 0, failed: true };
+    for (const [point, value] of writes) {
       try {
-        await call(value.trim() ? 'write_point' : 'release_point', { device: live.config.id, point: point.name, value });
+        await call(value.trim() ? 'write_point' : 'release_point', { device: live!.config.id, point, value });
         done++;
       } catch (error) {
         fail(error);
-        return done;
+        return { done, failed: true };
       }
     }
-    if (!drafts.length) return done;
-    if (!editable) {
-      fail(t('바꾼 복제본은 기준 맵에서 고칩니다. 서버를 실행하면 값을 바꿔 볼 수 있습니다', 'A variant is changed in its base map. Start the server to try other values'));
-      return done;
-    }
+    if (drafts.length && !editable) fail(t('바꾼 복제본은 기준 맵에서 고칩니다. 서버를 실행하면 값을 바꿔 볼 수 있습니다', 'A variant is changed in its base map. Start the server to try other values'));
+    return { done, failed: drafts.length > 0 && !editable };
+  };
+  /** 맵에 값을 적고 적은 수를 돌려준다. 넣을 수 없는 값이 있으면 까닭을 알리고 null 이다. */
+  const draw = (drafts: [number, string][], many: boolean, kind: DataType | undefined): number | null => {
+    let done = 0;
+    const refuse = (reason: string) => {
+      fail(reason);
+      return null;
+    };
     let next = points;
     let note = '';
     // 앞에 넣은 값이 여러 칸을 차지하면 같은 줄의 뒤 값을 그만큼 민다
@@ -191,18 +198,16 @@ export function Sheet({
       }
       if (address >= SPACE) continue;
       if (slot) {
-        if (slot.offset && values.length > 1) continue;
+        if (slot.offset && many) continue;
         const point = next[slot.index]!;
         const type = typeFor(point, value);
         const other = type === point.type ? undefined : blocker(next, point, type);
         if (other) {
-          fail(crowded(point.name, type, other.name));
-          return done;
+          return refuse(crowded(point.name, type, other.name));
         }
         const changed = withValue({ ...point, type }, value);
         if (!changed) {
-          fail(`${point.name}: "${value}" is not a number`);
-          return done;
+          return refuse(`${point.name}: "${value}" is not a number`);
         }
         if (type !== point.type) note = point.bits?.length ? t('{0} 의 타입을 {1} 로 바꿨습니다. 비트 이름은 빠집니다', 'Changed {0} to {1}. Its bit names are removed', [point.name, type]) : t('{0} 의 타입을 {1} 로 바꿨습니다', 'Changed {0} to {1}', [point.name, type]);
         const { index: at } = slot;
@@ -212,13 +217,11 @@ export function Sheet({
         if (!value.trim()) continue;
         const made = pointFor(next, area, address, value, kind);
         if (!made) {
-          fail(`${formatAddress(area, address, notation)}: "${value}" is not a number`);
-          return done;
+          return refuse(`${formatAddress(area, address, notation)}: "${value}" is not a number`);
         }
         const other = blocker(next, made, made.type);
         if (other) {
-          fail(crowded(formatAddress(area, address, notation), made.type, other.name));
-          return done;
+          return refuse(crowded(formatAddress(area, address, notation), made.type, other.name));
         }
         next = [...next, made];
         placed.add(made.name);
@@ -340,8 +343,8 @@ export function Sheet({
     const clip = recall(copied);
     const sameKind = clip?.items.every(({ point }) => (point.type === 'bool') === bits);
     if (!clip || !sameKind) {
-      const done = await put(spread(copied, start, columns));
-      if (done) say(t('{0}개 값을 붙여넣었습니다', 'Pasted {0} values', [done]));
+      const { done, failed } = await put(spread(copied, start, columns));
+      if (done && !failed) say(t('{0}개 값을 붙여넣었습니다', 'Pasted {0} values', [done]));
       return;
     }
     // 복사한 칸의 왼쪽 위가 비어 있어도 첫 항목부터 놓는다
@@ -363,7 +366,9 @@ export function Sheet({
       });
       if (fresh.length) shapes.push([start + Math.min(...fresh.map(({ point }) => point.address)) - origin, fresh.map(({ point }) => point)]);
     }
-    let done = values.length ? await put(values) : 0;
+    const sent = values.length ? await put(values) : { done: 0, failed: false };
+    if (sent.failed) return;
+    let done = sent.done;
     let lost = 0;
     if (shapes.length) {
       if (!editable) return fail(t('바꾼 복제본은 기준 맵에서 고칩니다. 서버를 실행하면 값을 바꿔 볼 수 있습니다', 'A variant is changed in its base map. Start the server to try other values'));
@@ -389,6 +394,9 @@ export function Sheet({
     void paste(event.clipboardData.getData('text'));
   };
 
+  // 창을 연 사이에 다른 곳에서 저장해 순서가 바뀌었거나 사라졌을 수 있다
+  const where = form && form.index !== null ? points.findIndex(({ name }) => name === form.point.name) : -1;
+  const at = where < 0 ? points.length : where;
   const here = (slots.get(cursor) ?? []).map(({ index }) => points[index]!);
   const held = here.find((point) => viewOf(point)?.held);
   const ordered = !bits && here.length === 1 && !/^(u?int8|bool)$/.test(here[0]!.type);
@@ -702,13 +710,12 @@ export function Sheet({
       {form && (
         <PointDialog
           map={map}
-          index={form.index}
+          index={form.index === null ? null : at}
           point={form.point}
           onClose={() => setForm(null)}
           onApply={(made) => {
-            // 창을 연 사이에 순서가 바뀌었을 수 있다
-            const at = points.indexOf(form.point);
-            const next = points.toSpliced(at < 0 ? points.length : at, 1, made);
+            if (form.index !== null && at === points.length) return fail(`no point named ${form.point.name}`);
+            const next = points.toSpliced(at, 1, made);
             onChange((map) => ({ ...map, points: next }));
             setArea(made.area);
             move(made.address, false, slotsOf(next, made.area));

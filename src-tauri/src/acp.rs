@@ -119,7 +119,14 @@ impl Agent {
             .collect();
         if let Some(login) = login {
             let done = self.ask("authenticate", json!({"methodId": login}), events, answers).await;
-            done.map_err(|fault| self.explain(fault))?;
+            if let Err(fault) = done {
+                // 다른 방법을 고를 수 있게 한다
+                let _ = events.send(Event::Login {
+                    reason: self.explain(fault),
+                    methods: self.logins.clone(),
+                });
+                return Ok(false);
+            }
         }
         let server = json!({
             "name": "fieldmock",

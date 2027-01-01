@@ -29,7 +29,14 @@ async def main():
     await broker.start()
     got = {}
     device = paho.Client(paho.CallbackAPIVersion.VERSION2, client_id="device")
-    device.on_message = lambda _client, _data, message: got.update({message.topic: json.loads(message.payload)["value"]})
+
+    def take(client, _data, message):
+        got[message.topic] = json.loads(message.payload)["value"]
+        # a write counts once the device reports the value, and this one keeps the label to itself
+        if "label" not in message.topic:
+            client.publish(message.topic.removesuffix("/set"), message.payload, 1, retain=True)
+
+    device.on_message = take
     await asyncio.to_thread(device.connect, "127.0.0.1", port)
     device.loop_start()
     device.subscribe("plant/+/set", 1)
@@ -40,7 +47,8 @@ async def main():
     points.append({"name": "silent", "at": "plant/silent", "type": "bool"})
     client = Poller({"family": "mqtt", "points": points}, {"protocol": "mqtt", "port": port})
     await asyncio.to_thread(client.expect, {"temperature": "21.5", "count": "-7", "running": "true", "label": "pump", "silent": None})
-    await asyncio.to_thread(client.write, {"temperature": "-0.25", "count": "300", "running": "0", "label": "valve"})
+    shown = await asyncio.to_thread(client.write, {"temperature": "-0.25", "count": "300", "running": "0", "label": "valve"})
+    assert shown.count("has not reported it back") == 1, shown
     end = time.monotonic() + 5
     while len(got) < 4 and time.monotonic() < end:
         await asyncio.sleep(0.1)

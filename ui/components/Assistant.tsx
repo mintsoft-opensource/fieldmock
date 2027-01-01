@@ -12,7 +12,7 @@ import { explain } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
 import type { MapSummary } from '@/lib/types';
 
-type Entry = { kind: 'user' | 'text' | 'chunk' | 'failed'; text: string } | { kind: 'ask'; id: string; title: string; details: string; options: Choice[]; answer?: string } | { kind: 'step'; id: string; tool: string; state: 'running' | 'done' | 'failed' };
+type Entry = { kind: 'user' | 'text' | 'chunk' | 'failed' | 'note'; text: string } | { kind: 'ask'; id: string; title: string; details: string; options: Choice[]; answer?: string } | { kind: 'step'; id: string; tool: string; state: 'running' | 'done' | 'failed' };
 
 /** FieldMock 도구만 쓰도록 묶어서 부르는 CLI */
 const DIRECT = ['claude', 'codex'];
@@ -25,7 +25,8 @@ export function apply(entries: Entry[], event: AiEvent): Entry[] {
   }
   if (event.kind === 'ask') return [...entries, event];
   if (event.kind === 'step') return [...entries, { kind: 'step', id: event.id, tool: event.tool, state: 'running' }];
-  if (event.kind === 'stepDone') return entries.map((entry) => (entry.kind === 'step' && entry.id === event.id ? { ...entry, state: event.failed ? 'failed' : 'done' } : entry));
+  // 차례마다 번호를 다시 세는 CLI 가 있어 지난 차례의 단계는 건드리지 않는다
+  if (event.kind === 'stepDone') return entries.map((entry) => (entry.kind === 'step' && entry.id === event.id && entry.state === 'running' ? { ...entry, state: event.failed ? 'failed' : 'done' } : entry));
   return entries;
 }
 
@@ -87,14 +88,18 @@ export function Assistant({ open, map, clis, onOpen, onClose, onClis, refresh }:
     try {
       await aiSend({ tool: id, prompt, session, login: method, files }, (event) => {
         if (event.kind === 'session') {
+          // 끝난 CLI 를 새로 띄우면 위의 대화를 알지 못한다
+          if (session && session !== event.id && !DIRECT.includes(id)) say({ kind: 'note', text: t('CLI 가 끝나 새 대화로 이어집니다. 위의 대화는 기억하지 못합니다', 'The CLI had stopped, so this is a new conversation. It does not remember the messages above') });
           setSession(event.id);
           if (method) localStorage.setItem(`login:${id}`, method);
-        } else if (event.kind === 'login') setLogin({ ...event, prompt, files });
+        } else if (event.kind === 'login') {
+          // 저장해 둔 로그인 방법이 더는 통하지 않으면 다시 고르게 한다
+          localStorage.removeItem(`login:${id}`);
+          setLogin({ ...event, prompt, files });
+        }
         else setEntries((entries) => apply(entries, event));
       });
     } catch (error) {
-      // 저장해 둔 로그인 방법이 더는 통하지 않으면 다시 고르게 한다
-      localStorage.removeItem(`login:${id}`);
       say({ kind: 'failed', text: explain(error, language) });
     }
     // 멈추면 끝났다는 소식 없이 남는 단계와 물음이 있다
@@ -196,7 +201,7 @@ export function Assistant({ open, map, clis, onOpen, onClose, onClis, refresh }:
                       )}
                     </li>
                   ) : (
-                    <li key={index} className={cn('break-words whitespace-pre-wrap', entry.kind === 'user' && 'ms-8 self-end rounded-xl rounded-ee-sm bg-(--primary-bottom) px-3 py-2 text-primary-foreground', entry.kind === 'failed' && 'text-destructive')}>
+                    <li key={index} className={cn('break-words whitespace-pre-wrap', entry.kind === 'user' && 'ms-8 self-end rounded-xl rounded-ee-sm bg-(--primary-bottom) px-3 py-2 text-primary-foreground', entry.kind === 'failed' && 'text-destructive', entry.kind === 'note' && 'text-xs text-muted-foreground')}>
                       {entry.text}
                     </li>
                   ),

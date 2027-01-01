@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Het antwoord van het apparaat is te groot",
  "error:^the meter counts in (.+), not (.+)$": "De meter telt in $1, maar in de tabel staat $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: alleen Engelse letters, cijfers en symbolen kunnen worden geschreven",
- "{0} past the last address were left out": "{0} voorbij het laatste adres zijn weggelaten"
+ "{0} past the last address were left out": "{0} voorbij het laatste adres zijn weggelaten",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "De CLI was gestopt, dus dit is een nieuw gesprek. De berichten hierboven zijn niet bekend",
+ "error:^the value was sent, but the device has not reported it back$": "De waarde is verzonden, maar het apparaat heeft die nog niet teruggemeld"
 }

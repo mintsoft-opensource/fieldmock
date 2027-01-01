@@ -35,9 +35,11 @@ class Poller:
         main, side = pty.openpty()
         client = subprocess.Popen(self.command, stdin=side, stdout=side, stderr=side)
 
+        shown = []
+
         def drain():
-            while os.read(main, 4096):
-                pass
+            while part := os.read(main, 4096):
+                shown.append(part)
 
         # the client blocks when nobody reads the terminal
         threading.Thread(target=drain, daemon=True).start()
@@ -46,3 +48,4 @@ class Poller:
             time.sleep(0.3)
         os.write(main, b"q\n")
         client.wait(timeout=10)
+        return b"".join(shown).decode(errors="replace")

@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "La réponse de l’appareil est trop volumineuse",
  "error:^the meter counts in (.+), not (.+)$": "Le compteur mesure en $1, mais la table indique $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1 : seuls les lettres sans accent, les chiffres et les symboles peuvent être écrits",
- "{0} past the last address were left out": "{0} au-delà de la dernière adresse ont été ignorés"
+ "{0} past the last address were left out": "{0} au-delà de la dernière adresse ont été ignorés",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "La CLI s’était arrêtée, c’est donc une nouvelle conversation. Elle ne se souvient pas des messages ci-dessus",
+ "error:^the value was sent, but the device has not reported it back$": "La valeur a été envoyée, mais l’appareil ne l’a pas encore confirmée"
 }

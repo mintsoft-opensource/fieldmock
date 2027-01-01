@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Balasan perangkat terlalu besar",
  "error:^the meter counts in (.+), not (.+)$": "Meter menghitung dalam $1, tetapi peta mencantumkan $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: hanya huruf Inggris, angka, dan simbol yang dapat ditulis",
- "{0} past the last address were left out": "{0} melewati alamat terakhir dan tidak dimasukkan"
+ "{0} past the last address were left out": "{0} melewati alamat terakhir dan tidak dimasukkan",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI sempat berhenti, jadi ini percakapan baru. Pesan di atas tidak diingat",
+ "error:^the value was sent, but the device has not reported it back$": "Nilai sudah dikirim, tetapi perangkat belum melaporkannya kembali"
 }

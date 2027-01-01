@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Răspunsul dispozitivului este prea mare",
  "error:^the meter counts in (.+), not (.+)$": "Contorul măsoară în $1, dar harta indică $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: se pot scrie doar litere fără diacritice, cifre și simboluri",
- "{0} past the last address were left out": "{0} de după ultima adresă au fost omise"
+ "{0} past the last address were left out": "{0} de după ultima adresă au fost omise",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI se oprise, deci aceasta este o conversație nouă. Nu își amintește mesajele de mai sus",
+ "error:^the value was sent, but the device has not reported it back$": "Valoarea a fost trimisă, dar dispozitivul nu a confirmat-o încă"
 }

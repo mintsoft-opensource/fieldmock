@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Відповідь пристрою завелика",
  "error:^the meter counts in (.+), not (.+)$": "Лічильник рахує в $1, а в карті вказано $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: можна записати лише латинські літери, цифри та символи",
- "{0} past the last address were left out": "Не вставлено {0}: вони виходять за останню адресу"
+ "{0} past the last address were left out": "Не вставлено {0}: вони виходять за останню адресу",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI завершив роботу, тому це нова розмова. Він не пам’ятає повідомлень вище",
+ "error:^the value was sent, but the device has not reported it back$": "Значення надіслано, але пристрій його ще не підтвердив"
 }

@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "คำตอบจากอุปกรณ์มีขนาดใหญ่เกินไป",
  "error:^the meter counts in (.+), not (.+)$": "มิเตอร์ใช้หน่วย $1 แต่ในแมประบุ $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: เขียนได้เฉพาะตัวอักษรอังกฤษ ตัวเลข และสัญลักษณ์",
- "{0} past the last address were left out": "ไม่ได้ใส่ {0} รายการที่เกินแอดเดรสสุดท้าย"
+ "{0} past the last address were left out": "ไม่ได้ใส่ {0} รายการที่เกินแอดเดรสสุดท้าย",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI หยุดทำงานไปแล้ว นี่จึงเป็นการสนทนาใหม่ และจำข้อความด้านบนไม่ได้",
+ "error:^the value was sent, but the device has not reported it back$": "ส่งค่าแล้ว แต่อุปกรณ์ยังไม่ได้รายงานค่านั้นกลับมา"
 }

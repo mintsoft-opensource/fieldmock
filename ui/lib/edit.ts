@@ -116,11 +116,15 @@ export interface Draft {
   saved: BaseMap;
   past: BaseMap[];
   future: BaseMap[];
+  /** 파일에서 새로 읽을 때마다 달라진다 */
+  opened?: number;
 }
 
 const HISTORY = 100;
 
-export const startDraft = (map: BaseMap, rev: string): Draft => ({ map, rev, saved: map, past: [], future: [] });
+let opened = Date.now();
+
+export const startDraft = (map: BaseMap, rev: string): Draft => ({ map, rev, saved: map, past: [], future: [], opened: ++opened });
 export const isDirty = (draft: Draft) => JSON.stringify(draft.map) !== JSON.stringify(draft.saved);
 export const change = (draft: Draft, map: BaseMap): Draft =>
   JSON.stringify(map) === JSON.stringify(draft.map) ? draft : { ...draft, map, past: [...draft.past, draft.map].slice(-HISTORY), future: [] };

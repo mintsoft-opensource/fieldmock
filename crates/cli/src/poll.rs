@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use fieldmock_engine::client::Failure;
-use fieldmock_engine::poll::{Poll, function, type_name};
+use fieldmock_engine::poll::{Poll, answered, function, type_name};
 use serde_json::Value as Json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -44,17 +44,22 @@ pub async fn run(folder: &Path, device: &str, every: Option<f64>, serial: Option
     };
     println!("{}  {}  {}{unit}\n", poll.device.name, poll.device.protocol, poll.place());
     if let Some(every) = every {
+        // 한 번 기다리기 시작하면 기본 동작이 사라지므로, 읽는 동안에 누른 것도 들어야 한다
+        let quit = tokio::signal::ctrl_c();
+        tokio::pin!(quit);
         loop {
-            sweep(&mut poll, words).await;
-            println!();
+            let turn = async {
+                sweep(&mut poll, words).await;
+                println!();
+                tokio::time::sleep(every).await;
+            };
             tokio::select! {
-                () = tokio::time::sleep(every) => {}
-                _ = tokio::signal::ctrl_c() => {
-                    poll.client.close().await;
-                    return Ok(true);
-                }
+                () = turn => {}
+                _ = &mut quit => break,
             }
         }
+        poll.client.close().await;
+        return Ok(true);
     }
     if !std::io::stdin().is_terminal() {
         let all = sweep(&mut poll, words).await;
@@ -230,6 +235,7 @@ fn reason(failure: Failure, words: &Words) -> String {
         Failure::Timeout => words.get("timeout").into(),
         Failure::Unmapped => words.get("unmapped").into(),
         Failure::WrongType => words.get("wrongType").into(),
+        Failure::Io(error) if answered(&error) => error.to_string(),
         Failure::Io(error) => format!("{} ({error})", words.get("refused")),
     }
 }

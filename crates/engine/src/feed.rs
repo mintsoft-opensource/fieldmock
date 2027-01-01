@@ -19,6 +19,8 @@ pub struct Feed {
     /// 마지막으로 받은 온전한 프레임과 받은 때
     last: Option<(Vec<u8>, Instant)>,
     used: Option<Instant>,
+    /// 읽기 시작한 때나 마지막으로 바이트를 받은 때
+    heard: Option<Instant>,
     /// 쌓여 있던 것은 버리고 새로 오는 프레임을 기다린다
     renew: bool,
 }
@@ -28,6 +30,11 @@ impl Feed {
     pub fn is_stale(&self, every: Duration, size: usize) -> bool {
         let limit = (every.as_secs_f64() * MAX_WAITING / size.max(1) as f64).min((every.as_secs_f64() * 2.0).max(30.0));
         self.used.is_some_and(|used| used.elapsed().as_secs_f64() > limit)
+    }
+
+    /// 접속한 뒤로 `limit` 동안 아무것도 오지 않았는가
+    pub fn is_silent(&self, limit: Duration) -> bool {
+        self.heard.is_none_or(|heard| heard.elapsed() > limit)
     }
 
     /// 값을 쓴 뒤에는 그 전에 받은 프레임을 쓰지 않는다
@@ -44,6 +51,7 @@ impl Feed {
         find: impl Fn(&[u8]) -> Option<Range<usize>>,
     ) -> Result<Vec<u8>, Failure> {
         self.used = Some(Instant::now());
+        self.heard = self.heard.or(self.used);
         loop {
             while let Some(range) = find(&self.rest) {
                 self.last = Some((self.rest[range.clone()].to_vec(), Instant::now()));
@@ -72,6 +80,7 @@ impl Feed {
             if count.map_err(io)? == 0 {
                 return Err(Failure::Io("the connection was closed".into()));
             }
+            self.heard = Some(Instant::now());
         }
     }
 }

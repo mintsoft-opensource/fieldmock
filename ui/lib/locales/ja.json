@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "デバイスの応答が大きすぎます",
  "error:^the meter counts in (.+), not (.+)$": "メーターの単位は $1 ですが、マップには $2 と書かれています",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: 書き込めるのは英数字と記号だけです",
- "{0} past the last address were left out": "最後のアドレスを超える {0} 件は入れませんでした"
+ "{0} past the last address were left out": "最後のアドレスを超える {0} 件は入れませんでした",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI が終了したため、新しい会話になりました。上のメッセージは覚えていません",
+ "error:^the value was sent, but the device has not reported it back$": "値を送信しましたが、デバイスからまだ変更後の値が届いていません"
 }

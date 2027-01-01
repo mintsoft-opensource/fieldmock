@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "设备的响应过大",
  "error:^the meter counts in (.+), not (.+)$": "仪表的单位是 $1，而映射中写的是 $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1：只能写入英文字母、数字和符号",
- "{0} past the last address were left out": "超出最后地址的 {0} 个未放入"
+ "{0} past the last address were left out": "超出最后地址的 {0} 个未放入",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI 已停止，因此这是新的对话。它不记得上面的消息",
+ "error:^the value was sent, but the device has not reported it back$": "值已发送，但设备尚未回报该值"
 }

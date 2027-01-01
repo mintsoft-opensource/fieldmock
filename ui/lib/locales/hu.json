@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Az eszköz válasza túl nagy",
  "error:^the meter counts in (.+), not (.+)$": "A mérő mértékegysége $1, a térképen viszont $2 szerepel",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: csak angol betűk, számjegyek és szimbólumok írhatók",
- "{0} past the last address were left out": "{0} az utolsó címen túl esett, ezért kimaradt"
+ "{0} past the last address were left out": "{0} az utolsó címen túl esett, ezért kimaradt",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "A CLI leállt, ezért ez új beszélgetés. A fenti üzenetekre nem emlékszik",
+ "error:^the value was sent, but the device has not reported it back$": "Az érték elküldve, de az eszköz még nem jelezte vissza"
 }

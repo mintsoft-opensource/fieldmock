@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Cihazın yanıtı çok büyük",
  "error:^the meter counts in (.+), not (.+)$": "Sayaç $1 birimiyle sayıyor, haritada ise $2 yazıyor",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: yalnızca İngilizce harfler, rakamlar ve simgeler yazılabilir",
- "{0} past the last address were left out": "Son adresi aşan {0} öğe eklenmedi"
+ "{0} past the last address were left out": "Son adresi aşan {0} öğe eklenmedi",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI durmuştu, bu yüzden bu yeni bir konuşma. Yukarıdaki mesajları hatırlamıyor",
+ "error:^the value was sent, but the device has not reported it back$": "Değer gönderildi, ancak cihaz henüz geri bildirmedi"
 }

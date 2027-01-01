@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Phản hồi của thiết bị quá lớn",
  "error:^the meter counts in (.+), not (.+)$": "Đồng hồ đo theo $1, nhưng bản đồ ghi $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: chỉ có thể ghi chữ cái không dấu, chữ số và ký hiệu",
- "{0} past the last address were left out": "Đã bỏ qua {0} mục vượt quá địa chỉ cuối"
+ "{0} past the last address were left out": "Đã bỏ qua {0} mục vượt quá địa chỉ cuối",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI đã dừng nên đây là cuộc trò chuyện mới. Nó không nhớ các tin nhắn ở trên",
+ "error:^the value was sent, but the device has not reported it back$": "Đã gửi giá trị nhưng thiết bị chưa báo lại giá trị đó"
 }

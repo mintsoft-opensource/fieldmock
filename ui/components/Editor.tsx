@@ -518,7 +518,8 @@ export function Editor(props: {
         <div className="relative min-w-[692px] min-[1100px]:min-w-[760px]" style={{ height: count * ROW }}>
           {shown.map((at) => [at, rows ? rows[at]! : at] as const).map(([at, index]) => (
             <Row
-              key={index}
+              // 밖에서 저장한 맵으로 바뀌면 적다 만 것이 다른 항목에 들어가지 않게 새로 그린다
+              key={`${draft?.opened}:${index}`}
               index={index}
               at={at}
               point={map.points[index]!}

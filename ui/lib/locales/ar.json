@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "رد الجهاز كبير جدًا",
  "error:^the meter counts in (.+), not (.+)$": "وحدة العداد هي $1 بينما وحدة الخريطة هي $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: لا يمكن كتابة سوى الحروف الإنجليزية والأرقام والرموز",
- "{0} past the last address were left out": "لم يُدرج {0} لأنها تتجاوز آخر عنوان"
+ "{0} past the last address were left out": "لم يُدرج {0} لأنها تتجاوز آخر عنوان",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "توقفت أداة CLI، لذا هذه محادثة جديدة. وهي لا تتذكر الرسائل أعلاه",
+ "error:^the value was sent, but the device has not reported it back$": "أُرسلت القيمة، لكن الجهاز لم يؤكدها بعد"
 }

@@ -167,6 +167,8 @@ const CHANNEL_LIFE: Duration = Duration::from_secs(3600);
 /// 주기 전송의 다음 프레임을 기다리는 가장 긴 시간
 const LONGEST_FLOW: Duration = Duration::from_secs(10);
 pub(crate) const NOT_TAKEN: &str = "the device did not take the value";
+/// 거절한 것인지 아직 알리지 않은 것인지 알 수 없다
+pub(crate) const UNCONFIRMED: &str = "the value was sent, but the device has not reported it back";
 
 /// 사용자 정의 프레임은 쓸 때 통째로 보내므로, 같은 기기에 쓰는 클라이언트들이 차례를 지키고 최근에 쓴 것을 나눈다
 struct Wrote {
@@ -212,6 +214,8 @@ pub struct Client {
     protocol: String,
     /// 태그마다 기기에서 받은 번호. ADS 는 핸들, EtherNet/IP 는 타입이고 접속이 끊기면 버린다
     tags: HashMap<String, u32>,
+    /// MQTT 로 쓴 값. 기기가 같은 값을 알려 와야 쓴 것이다
+    wanted: Option<(Point, Vec<u16>)>,
     /// 값을 읽고 쓰기 전에 번호를 얻느라 주고받은 바이트
     pub earlier: Vec<(Vec<u8>, Vec<u8>)>,
     /// 마지막으로 보낸 요청과 받은 응답의 원시 바이트
@@ -439,6 +443,7 @@ impl Client {
             master: None,
             protocol: String::new(),
             tags: HashMap::new(),
+            wanted: None,
             earlier: Vec::new(),
             sent: Vec::new(),
             received: Vec::new(),
@@ -687,7 +692,7 @@ impl Client {
                         body: body.len(),
                         at: Instant::now(),
                     });
-                    return Ok(());
+                    return Err(Failure::Io(UNCONFIRMED.into()));
                 }
                 let count = cells.len() as u16;
                 if every.is_none() {
@@ -818,6 +823,7 @@ impl Client {
         }
         if let Wire::Mqtt { plain } = self.wire {
             let data = mqtt::encode(&decode_with(point, Order::Abcd, values), plain);
+            self.wanted = Some((point.clone(), values.to_vec()));
             return self.request(mqtt::set_topic(point).as_bytes(), &data).await.map(drop);
         }
         match (self.wire, self.target.address()) {
@@ -955,7 +961,12 @@ impl Client {
             let request = self.channel.channel();
             let reply = self.send(&request).await?;
             self.keep_frames();
-            self.channel.opened(&reply)?;
+            if let Err(failure) = self.channel.opened(&reply) {
+                // 채널이 낡은 채로 접속을 두면 다음 요청도 같은 갱신에서 막힌다
+                *self.line.lock().await = None;
+                self.local = None;
+                return Err(failure);
+            }
         }
         let request = match value {
             Some(value) => self.channel.write(&node, point.data_type, value),
@@ -1000,7 +1011,11 @@ impl Client {
             let silence = (self.wait / 4).min(Duration::from_millis(500));
             let _ = timeout(silence * 2, empty(port, silence)).await;
         }
-        if matches!(result, Err(Failure::Io(_))) || (!serial && result == Err(Failure::Timeout)) {
+        // 간격이 긴 기기는 접속한 뒤 한참 있다가 첫 프레임을 보낸다. 그때마다 끊으면 영영 받지 못한다
+        let coming = self
+            .flow()
+            .is_some_and(|(every, _)| every > LONGEST_FLOW && !self.feed.is_silent(every * 2));
+        if matches!(result, Err(Failure::Io(_))) || (!serial && !coming && result == Err(Failure::Timeout)) {
             // 늦게 도착한 응답이 다음 요청의 응답으로 읽히지 않게 연결을 버린다. 직렬 포트는 보내기 전에 비운다
             *stream = None;
             self.local = None;
@@ -1116,9 +1131,29 @@ impl Client {
                 return dlt645::exchange(stream, &self.sent, &mut self.received, cjt188::parse, open).await;
             }
             Wire::Iec61850 => return mms::exchange(stream, self.transaction, pdu, &mut self.sent, &mut self.received).await,
-            Wire::Mqtt { .. } => {
+            Wire::Mqtt { plain } => {
                 let topic = std::str::from_utf8(pdu).map_err(|_| mismatch())?;
-                return mqtt::exchange(stream, self.transaction, topic, data, &mut self.sent, &mut self.received).await;
+                let Some(topic) = mqtt::written(topic) else {
+                    return mqtt::read(stream, self.transaction, topic, &mut self.sent, &mut self.received).await;
+                };
+                let (point, values) = self.wanted.take().ok_or(Failure::Unmapped)?;
+                let same = |data: &[u8]| {
+                    let value = mqtt::value(data, plain).ok();
+                    value.and_then(|value| encode_with(&point, Order::Abcd, &value, &[]).ok()).as_ref() == Some(&values)
+                };
+                // 기기가 알려 올 시간을 두고, 이 요청의 시간이 다 되기 전에 까닭을 알린다
+                let rest = self.wait * 3 / 4;
+                return mqtt::write(
+                    stream,
+                    self.transaction,
+                    topic,
+                    data,
+                    same,
+                    rest,
+                    &mut self.sent,
+                    &mut self.received,
+                )
+                .await;
             }
             Wire::Dds => return dds::exchange(stream, pdu, &mut self.received).await,
             Wire::Gb28181 => return gb28181::exchange(stream, pdu, &mut self.sent, &mut self.received).await,

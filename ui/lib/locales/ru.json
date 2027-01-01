@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Ответ устройства слишком большой",
  "error:^the meter counts in (.+), not (.+)$": "Счётчик считает в $1, а в карте указано $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: можно записать только латинские буквы, цифры и символы",
- "{0} past the last address were left out": "Не вставлено {0}: они выходят за последний адрес"
+ "{0} past the last address were left out": "Не вставлено {0}: они выходят за последний адрес",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI завершил работу, поэтому это новый разговор. Он не помнит сообщения выше",
+ "error:^the value was sent, but the device has not reported it back$": "Значение отправлено, но устройство его пока не подтвердило"
 }

@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "डिवाइस का जवाब बहुत बड़ा है",
  "error:^the meter counts in (.+), not (.+)$": "मीटर की इकाई $1 है, लेकिन मैप में $2 लिखा है",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: केवल अंग्रेज़ी अक्षर, अंक और चिह्न लिखे जा सकते हैं",
- "{0} past the last address were left out": "आख़िरी एड्रेस से आगे के {0} छोड़ दिए गए"
+ "{0} past the last address were left out": "आख़िरी एड्रेस से आगे के {0} छोड़ दिए गए",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI बंद हो गया था, इसलिए यह नई बातचीत है। इसे ऊपर के संदेश याद नहीं हैं",
+ "error:^the value was sent, but the device has not reported it back$": "मान भेजा गया, लेकिन डिवाइस ने अभी तक उसे वापस नहीं बताया"
 }

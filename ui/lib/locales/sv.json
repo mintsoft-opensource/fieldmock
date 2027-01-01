@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "Svaret från enheten är för stort",
  "error:^the meter counts in (.+), not (.+)$": "Mätaren räknar i $1, men tabellen anger $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: bara engelska bokstäver, siffror och symboler kan skrivas",
- "{0} past the last address were left out": "{0} efter den sista adressen utelämnades"
+ "{0} past the last address were left out": "{0} efter den sista adressen utelämnades",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "CLI:t hade stoppat, så detta är en ny konversation. Den minns inte meddelandena ovan",
+ "error:^the value was sent, but the device has not reported it back$": "Värdet skickades, men enheten har ännu inte rapporterat tillbaka det"
 }

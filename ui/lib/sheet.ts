@@ -45,7 +45,7 @@ export function pointFor(points: Point[], area: Area, address: number, text: str
   const value = Number(text);
   if (!text.trim() || !Number.isFinite(value)) return null;
   const type = !Number.isInteger(value) ? 'float32' : value > 2 ** 64 || value < -(2 ** 63) ? 'float64' : value > 4294967295 ? 'uint64' : value < -2147483648 ? 'int64' : value > 65535 ? 'uint32' : value < -32768 ? 'int32' : value < 0 ? 'int16' : 'uint16';
-  return tidyPoint({ name, area, address, type, access: area === 'holding' ? 'rw' : 'r', source: { kind: 'fixed', value } });
+  return tidyPoint({ name, area, address, type, access: area === 'holding' ? 'rw' : 'r', source: { kind: 'fixed', value: fixedValue(type, text) } });
 }
 
 /** 서버를 켜지 않은 맵에서 항목의 값을 바꾼다. 비우면 값을 없애고, 담을 수 없으면 null 이다. */

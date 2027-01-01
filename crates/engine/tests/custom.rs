@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, free_udp_port, running, workspace};
 use fieldmock_engine::Origin;
+use fieldmock_engine::client::Failure;
 use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -312,6 +313,30 @@ async fn a_write_that_the_device_did_not_take_fails() {
     assert!(error.contains("the device did not take the value"), "{error}");
 }
 
+/// 접속한 뒤 한 간격이 지나야 첫 프레임을 보내는 기기
+#[tokio::test]
+async fn a_slow_first_frame_is_waited_for_over_several_reads() {
+    let port = free_tcp_port();
+    let mut options = options();
+    options["mode"] = json!("push");
+    options["intervalMs"] = json!(14_000);
+    let (dir, engine) = running(map(), json!({"protocol": "custom-tcp", "port": port, "options": options})).await;
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(14)).await;
+                let _ = stream.write_all(&bytes(FRAME)).await;
+                std::future::pending::<()>().await;
+            });
+        }
+    });
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    assert!(matches!(poll.read(0).await, Err(Failure::Timeout)));
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "4660");
+}
+
 #[tokio::test]
 async fn clients_of_a_slow_push_do_not_undo_each_other() {
     let port = free_tcp_port();
@@ -323,9 +348,13 @@ async fn clients_of_a_slow_push_do_not_undo_each_other() {
     let mut second = Poll::open(dir.path(), "d1", None).unwrap();
     first.read(0).await.unwrap();
     second.read(0).await.unwrap();
-    write(&mut first, "speed", "5").await;
-    write(&mut second, "temp", "-1.5").await;
-    write(&mut first, "run", "false").await;
+    for (other, name, value) in [(false, "speed", "5"), (true, "temp", "-1.5"), (false, "run", "false")] {
+        let poll = if other { &mut second } else { &mut first };
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        let error = format!("{:?}", poll.write(index, raw).await.err());
+        assert!(error.contains("has not reported it back"), "{error}");
+    }
     tokio::time::sleep(Duration::from_millis(100)).await;
     let mut fresh = Poll::open(dir.path(), "d1", None).unwrap();
     assert_eq!(shown(&mut fresh).await, ["5", "-1.5", "false", "7"]);

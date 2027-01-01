@@ -718,5 +718,7 @@
  "error:^the reply is too large$": "A resposta do dispositivo é grande demais",
  "error:^the meter counts in (.+), not (.+)$": "O medidor conta em $1, mas o mapa indica $2",
  "error:^(.+): only ASCII letters, digits and symbols can be written$": "$1: só é possível gravar letras sem acento, números e símbolos",
- "{0} past the last address were left out": "{0} além do último endereço ficaram de fora"
+ "{0} past the last address were left out": "{0} além do último endereço ficaram de fora",
+ "The CLI had stopped, so this is a new conversation. It does not remember the messages above": "A CLI havia parado, então esta é uma nova conversa. Ela não lembra das mensagens acima",
+ "error:^the value was sent, but the device has not reported it back$": "O valor foi enviado, mas o dispositivo ainda não o confirmou"
 }

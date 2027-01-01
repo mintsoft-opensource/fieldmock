@@ -226,10 +226,16 @@ async fn accept(listener: TcpListener, target: SocketAddr, book: Arc<Mutex<Book>
     // 플랫폼을 닫으면 접속들도 함께 끊긴다
     let mut links = JoinSet::new();
     loop {
-        if let Ok((stream, _)) = listener.accept().await {
-            links.spawn(serve(stream, target, book.clone()));
-        }
+        let accepted = listener.accept().await;
         while links.try_join_next().is_some() {}
+        match accepted {
+            Ok((stream, _)) if links.len() < MOST => {
+                links.spawn(serve(stream, target, book.clone()));
+            }
+            Ok(_) => {}
+            // 열 수 있는 파일이 바닥나면 오류가 곧바로 되풀이된다
+            Err(_) => sleep(Duration::from_millis(50)).await,
+        }
     }
 }
 
