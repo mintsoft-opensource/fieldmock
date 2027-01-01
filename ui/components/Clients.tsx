@@ -119,8 +119,8 @@ export function Clients({ own: { simulators, setSimulators, ports, setPorts, lin
           <span className="digits truncate text-[13px] font-medium" title={name}>
             {name}
           </span>
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="min-w-0 flex-1 truncate">{detail}</span>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            <span className="me-auto max-w-full truncate empty:hidden">{detail}</span>
             {state(connected)}
           </span>
         </span>

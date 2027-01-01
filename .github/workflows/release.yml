@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-15-intel
+          - platform: macos-15
             args: --target aarch64-apple-darwin
             rust-targets: aarch64-apple-darwin
           - platform: macos-15-intel
@@ -75,7 +75,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-15-intel
+          - platform: macos-15
             target: aarch64-apple-darwin
           - platform: macos-15-intel
             target: x86_64-apple-darwin
