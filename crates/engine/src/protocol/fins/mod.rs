@@ -184,6 +184,16 @@ fn envelope(command: u32, error: u32, body: &[u8]) -> Vec<u8> {
     .concat()
 }
 
+/// 까닭을 알리고 끊는다. 읽지 않은 바이트를 둔 채 닫으면 윈도우에서는 상대가 받은 답까지 사라진다
+async fn part(mut stream: TcpStream, reply: Vec<u8>) -> std::io::Result<()> {
+    stream.write_all(&reply).await?;
+    stream.shutdown().await?;
+    let mut rest = [0u8; 1024];
+    let drain = async { while matches!(stream.read(&mut rest).await, Ok(1..)) {} };
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), drain).await;
+    Ok(())
+}
+
 async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, nodes: Nodes) -> std::io::Result<()> {
     let mut lease: Option<Lease> = None;
     loop {
@@ -198,7 +208,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, nodes: Nod
         };
         if let Some(error) = refused {
             malformed(&ctx, peer, &header);
-            return stream.write_all(&envelope(3, error, &[])).await;
+            return part(stream, envelope(3, error, &[])).await;
         }
         let mut rest = vec![0u8; length];
         stream.read_exact(&mut rest).await?;
@@ -209,7 +219,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, nodes: Nod
             (0, None) => {
                 let Ok(wanted) = <[u8; 4]>::try_from(body) else {
                     malformed(&ctx, peer, &[&header[..], &rest].concat());
-                    return stream.write_all(&envelope(3, 2, &[])).await;
+                    return part(stream, envelope(3, 2, &[])).await;
                 };
                 let server = ctx.only(|device, _| node(device)).unwrap_or(1);
                 match Lease::take(&nodes, u32::from_be_bytes(wanted), server) {
@@ -220,7 +230,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, nodes: Nod
                     }
                     Err(error) => {
                         let pair = [&wanted[..], &[0, 0, 0, server]].concat();
-                        return stream.write_all(&envelope(1, error, &pair)).await;
+                        return part(stream, envelope(1, error, &pair)).await;
                     }
                 }
             }
@@ -233,7 +243,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, nodes: Nod
             (6, _) => {}
             _ => {
                 malformed(&ctx, peer, &[&header[..], &rest].concat());
-                return stream.write_all(&envelope(3, 3, &[])).await;
+                return part(stream, envelope(3, 3, &[])).await;
             }
         }
     }

@@ -8,12 +8,18 @@ shift
 failed=()
 
 check() { # 이름 파이썬버전 [패키지...]
-  local name=$1 python=$2 with=() log
+  local name=$1 python=$2 with=() log status try
   shift 2
   for package in "$@"; do with+=(--with "$package"); done
   if ((${#only[@]})) && [[ ! " ${only[*]} " == *" $name "* ]]; then return; fi
-  log=$(uv run -q --no-project --python "$python" ${with[@]+"${with[@]}"} python "tests/interop/$name.py" "$binary" 2>&1)
-  if [[ $? -ne 0 || $log == *skipped* ]]; then
+  for try in 1 2 3; do
+    log=$(uv run -q --no-project --python "$python" ${with[@]+"${with[@]}"} python "tests/interop/$name.py" "$binary" 2>&1)
+    status=$?
+    # 패키지를 내려받지 못한 것은 검사의 실패가 아니다
+    if [[ $status -eq 0 || $log != *"Failed to fetch"* ]]; then break; fi
+    sleep $((try * 20))
+  done
+  if [[ $status -ne 0 || $log == *skipped* ]]; then
     printf 'FAIL %s\n%s\n' "$name" "$(tail -20 <<<"$log")"
     failed+=("$name")
   else
