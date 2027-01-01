@@ -113,7 +113,7 @@ def drive():
         page.click("//aside//li//button[contains(., '온습도')]")
         page.click("//*[@data-row='1']")
         if not page.find("//input[@data-field='name']"):
-            page.click("//button[@aria-label='Show details' or @aria-label='상세 보기']")
+            page.click("//button[@aria-label='Details' or @aria-label='상세 보기']")
         page.type("//input[@data-field='name']", "습도 값\ue007")
         page.shot("2-map")
         page.click("//button[@id='save-map']")
