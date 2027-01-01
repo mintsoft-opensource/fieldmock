@@ -11,6 +11,7 @@ use super::{Context, Field, Meta, Record};
 use crate::bank::{Bank, Slot};
 use crate::workspace::DeviceConfig;
 
+pub mod client;
 pub mod tcp;
 pub mod udp;
 
@@ -209,12 +210,16 @@ impl Layout {
 
     /// 지금 맵에서의 본문 길이
     fn body_length(&self, bank: &Bank) -> Result<usize, String> {
+        self.length(bank.map.points.iter().filter_map(|point| Some((point, bank.slot(point)?))))
+    }
+
+    fn length<'a>(&self, points: impl Iterator<Item = (&'a Point, Slot)>) -> Result<usize, String> {
         let mut length = self.body;
-        for point in &bank.map.points {
+        for (point, slot) in points {
             // 읽을 수 없는 주소는 태그 자리에 있다
-            let Some(slot) = bank.slot(point).filter(|slot| slot.space == SPACE) else {
+            if slot.space != SPACE {
                 continue;
-            };
+            }
             let (start, end) = (slot.offset as usize, slot.offset as usize + slot.cells(point));
             if self.body != 0 && end > self.body {
                 return Err(format!(
@@ -253,12 +258,18 @@ impl Layout {
 
     fn frame(&self, bank: &Bank) -> Result<Vec<u8>, String> {
         let length = self.body_length(bank)?;
-        let mut frame = self.header.clone();
-        frame.extend((0..length as u32).map(|offset| bank.peek(SPACE, offset, 1).map_or(0, |cell| cell[0] as u8)));
+        let body: Vec<u8> = (0..length as u32)
+            .map(|offset| bank.peek(SPACE, offset, 1).map_or(0, |cell| cell[0] as u8))
+            .collect();
+        Ok(self.seal(&body))
+    }
+
+    fn seal(&self, body: &[u8]) -> Vec<u8> {
+        let mut frame = [&self.header, body].concat();
         let sum = self.checksum(&frame);
         frame.extend(sum);
         frame.extend(&self.trailer);
-        Ok(frame)
+        frame
     }
 
     /// 받은 프레임을 확인하고 본문을 돌려준다.
@@ -513,6 +524,7 @@ fn pushed(ctx: &Context, layout: &Layout, peer: SocketAddr) -> Option<Vec<u8>> {
     ctx.log(Record {
         peer: peer.to_string(),
         device: Some(device),
+        unasked: true,
         request: frame.as_deref().unwrap_or_default(),
         summary,
         problem: frame.is_none().then_some("malformed"),

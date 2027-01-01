@@ -380,10 +380,13 @@ fn data_type(kind: DataType) -> DataTypeId {
 
 /// 배율을 적용하기 전의 값을 항목의 타입으로
 fn raw(bank: &Bank, point: &Point) -> Variant {
-    let value = raw_value(bank, point);
+    to_variant(point.data_type, &raw_value(bank, point))
+}
+
+pub(super) fn to_variant(kind: DataType, value: &Value) -> Variant {
     let whole = value.as_i128().unwrap_or(0);
     let real = value.as_f64().unwrap_or(0.0);
-    match point.data_type {
+    match kind {
         DataType::Bool => Variant::Boolean(value.as_bool().unwrap_or(false)),
         DataType::Int8 => Variant::SByte(whole as i8),
         DataType::Uint8 => Variant::Byte(whole as u8),
@@ -401,6 +404,11 @@ fn raw(bank: &Bank, point: &Point) -> Variant {
 
 /// 받은 값을 배율이 적용된 실제 값으로. 항목의 타입과 다르면 `None`.
 fn from_variant(value: &Variant, point: &Point) -> Option<Value> {
+    plain(value, point.data_type).map(|value| physical(point, value))
+}
+
+/// 받은 값 그대로. 타입이 다르면 `None`.
+pub(super) fn plain(value: &Variant, wanted: DataType) -> Option<Value> {
     let (kind, value) = match value {
         Variant::Boolean(value) => (DataType::Bool, Value::Bool(*value)),
         Variant::SByte(value) => (DataType::Int8, Value::Int((*value).into())),
@@ -416,8 +424,5 @@ fn from_variant(value: &Variant, point: &Point) -> Option<Value> {
         Variant::String(value) => (DataType::String, Value::Text(value.as_ref().to_string())),
         _ => return None,
     };
-    if kind != point.data_type {
-        return None;
-    }
-    Some(physical(point, value))
+    (kind == wanted).then_some(value)
 }

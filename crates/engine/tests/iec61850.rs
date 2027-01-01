@@ -5,6 +5,8 @@ mod common;
 use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running, workspace};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use fieldmock_engine::{Engine, Origin};
 use rand::RngCore;
 use serde_json::{Value as Json, json};
@@ -335,4 +337,56 @@ async fn broken_input_never_stops_the_server() {
     Session::open(port).await.check(&read(LIMIT), "A10A 020107 A405 A103 850108").await;
     let frames = call(&engine, "get_frames", json!({"limit": 1000})).await["frames"].clone();
     assert!(frames.as_array().unwrap().iter().any(|frame| frame["problem"] == "malformed"));
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let fixed = |value: Json| json!({"kind": "fixed", "value": value});
+    let port = free_tcp_port();
+    let map = map(json!([
+        {"name": "power", "at": "LD0/MMXU1.TotW.mag.f[MX]", "type": "float32", "source": fixed(json!(1.5))},
+        {"name": "quality", "at": "LD0/MMXU1.TotW.q[MX]", "type": "uint16", "source": fixed(json!(2))},
+        {"name": "time", "at": "LD0/MMXU1.TotW.t[MX]", "type": "uint64", "source": fixed(json!(1_700_000_000_500u64))},
+        {"name": "breaker", "at": "LD0/XCBR1.Pos.stVal[ST]", "type": "uint8", "source": fixed(json!(2))},
+        {"name": "limit", "at": "LD0/PTOC1.OpCnt.setVal[SP]", "type": "int32", "scale": 0.1, "source": fixed(json!(-30))},
+        {"name": "blocked", "at": "LD1/PTOC1.Blk.stVal[ST]", "type": "bool", "source": fixed(json!(true))},
+        {"name": "vendor", "at": "LD0/LLN0.NamPlt.vendor[DC]", "type": "string", "length": 200, "source": fixed(json!("v".repeat(200)))},
+        {"name": "sealed", "at": "LD0/PTOC1.OpCnt.minVal[CF]", "type": "int16", "access": "r"}
+    ]));
+    let (dir, engine) = running(map, json!({"protocol": "iec61850", "port": port, "options": {"ied": "I"}})).await;
+    let vendor = "v".repeat(200);
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("power", "1.5"),
+        ("quality", "2"),
+        ("time", "1700000000500"),
+        ("breaker", "2"),
+        ("limit", "-30"),
+        ("blocked", "true"),
+        ("vendor", vendor.as_str()),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for (name, value) in [
+        ("power", "-3.25"),
+        ("breaker", "1"),
+        ("limit", "12.3"),
+        ("blocked", "false"),
+        ("vendor", "Maker"),
+        ("time", "1700000001000"),
+    ] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let can = |poll: &Poll, name: &str| poll.unlockable(&poll.points()[poll.find(name).unwrap()]);
+    assert!(can(&poll, "sealed"));
+    let sealed = poll.find("sealed").unwrap();
+    assert_eq!(poll.write(sealed, vec![1]).await.err(), Some(Failure::Exception(3)));
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

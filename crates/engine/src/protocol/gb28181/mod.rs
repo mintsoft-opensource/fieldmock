@@ -14,6 +14,7 @@ use crate::protocol::openprotocol::clock;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, endpoint_of, transport};
 use crate::workspace::DeviceConfig;
 
+pub mod client;
 mod md5;
 mod sip;
 mod xml;
@@ -66,7 +67,7 @@ impl Protocol for Gb28181 {
             .field(Field::number("keepaliveSec", "Keep-alive (s)", 60.0, 5.0, 3600.0))
             .address(
                 "Online, Status, Encode, Record (true or false), Alarm.Priority (0 none, 1 to 4), Alarm.Method, Alarm.Description, Alarm.Longitude, Alarm.Latitude, DeviceName, Manufacturer, Model, Firmware",
-                &["Online", "Status", "Alarm.Priority"],
+                &["Alarm.Priority", "Online", "Status"],
             )
             .note("SIP signalling of the 2016 edition only: REGISTER with MD5 digest authentication, keep-alive, answers to Catalog, DeviceInfo and DeviceStatus queries, and an alarm notification whenever Alarm.Priority changes to 1-4. Read only. No media streams (INVITE is refused), no playback, no PTZ, no subscriptions. Not checked against an independent platform")
             .ready()

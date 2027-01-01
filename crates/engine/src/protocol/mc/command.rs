@@ -7,12 +7,12 @@ use fieldmock_core::{Access, Unmapped};
 use super::device::{Device, by_code, by_name};
 use crate::bank::{Bank, Fault};
 
-const BAD_ASCII: u16 = 0xC050;
+pub const BAD_ASCII: u16 = 0xC050;
 const WORD_COUNT: u16 = 0xC051;
 const BIT_COUNT: u16 = 0xC052;
 const RANDOM_WORD_COUNT: u16 = 0xC053;
 const RANDOM_BIT_COUNT: u16 = 0xC054;
-const ADDRESS: u16 = 0xC056;
+pub const ADDRESS: u16 = 0xC056;
 const COMMAND: u16 = 0xC059;
 const DEVICE: u16 = 0xC05B;
 const REQUEST: u16 = 0xC05C;
@@ -34,12 +34,16 @@ pub fn hex(digits: &[u8]) -> Option<u32> {
 }
 
 /// 바이너리는 하위 바이트부터, ASCII 는 16진 글자를 상위 자리부터 싣는다.
-struct Reader<'a> {
+pub struct Reader<'a> {
     data: &'a [u8],
     ascii: bool,
 }
 
 impl<'a> Reader<'a> {
+    pub fn new(data: &'a [u8], ascii: bool) -> Self {
+        Reader { data, ascii }
+    }
+
     fn take(&mut self, size: usize) -> Result<&'a [u8], u16> {
         let (taken, rest) = self.data.split_at_checked(size).ok_or(LENGTH)?;
         self.data = rest;
@@ -47,7 +51,7 @@ impl<'a> Reader<'a> {
     }
 
     /// 바이너리로 `size` 바이트(4 이하)인 수
-    fn number(&mut self, size: usize) -> Result<u32, u16> {
+    pub fn number(&mut self, size: usize) -> Result<u32, u16> {
         if self.ascii {
             hex(self.take(size * 2)?).ok_or(BAD_ASCII)
         } else {
@@ -74,7 +78,25 @@ impl<'a> Reader<'a> {
         Ok((device, number))
     }
 
-    fn end(&self) -> Result<(), u16> {
+    /// 비트 `count` 개. 바이너리는 한 바이트에 둘, ASCII 는 글자 하나씩이다.
+    pub fn bits(&mut self, count: usize) -> Result<Vec<u16>, u16> {
+        if self.ascii {
+            let digits = self.take(count)?;
+            return digits
+                .iter()
+                .map(|digit| match digit {
+                    b'0' => Ok(0),
+                    b'1' => Ok(1),
+                    _ => Err(REQUEST),
+                })
+                .collect();
+        }
+        let packed = self.take(count.div_ceil(2))?;
+        let nibbles = packed.iter().flat_map(|byte| [byte >> 4 & 1, byte & 1]);
+        Ok(nibbles.take(count).map(u16::from).collect())
+    }
+
+    pub fn end(&self) -> Result<(), u16> {
         if self.data.is_empty() { Ok(()) } else { Err(LENGTH) }
     }
 }
@@ -97,7 +119,7 @@ impl Writer {
         }
     }
 
-    fn bits(&mut self, bits: &[u16]) {
+    pub fn bits(&mut self, bits: &[u16]) {
         if self.ascii {
             self.bytes.extend(bits.iter().map(|bit| b'0' + u8::from(*bit != 0)));
         } else {
@@ -109,7 +131,7 @@ impl Writer {
 }
 
 pub fn handle(bank: &mut Bank, body: &[u8], ascii: bool) -> Outcome {
-    let mut reader = Reader { data: body, ascii };
+    let mut reader = Reader::new(body, ascii);
     let mut data = Writer::new(ascii);
     let mut summary = String::from("Unreadable command");
     let end_code = run(bank, &mut reader, &mut data, &mut summary).err().unwrap_or(0);
@@ -151,21 +173,7 @@ fn run(bank: &mut Bank, reader: &mut Reader, out: &mut Writer, summary: &mut Str
                 out.bits(&bank.read(space, start, count).map_err(end_code)?);
                 return Ok(());
             }
-            let bits: Vec<u16> = if reader.ascii {
-                let digits = reader.take(count)?;
-                digits
-                    .iter()
-                    .map(|digit| match digit {
-                        b'0' => Ok(0),
-                        b'1' => Ok(1),
-                        _ => Err(REQUEST),
-                    })
-                    .collect::<Result<_, _>>()?
-            } else {
-                let packed = reader.take(count.div_ceil(2))?;
-                let nibbles = packed.iter().flat_map(|byte| [byte >> 4 & 1, byte & 1]);
-                nibbles.take(count).map(u16::from).collect()
-            };
+            let bits = reader.bits(count)?;
             reader.end()?;
             bank.write(space, start, &bits).map_err(end_code)
         }

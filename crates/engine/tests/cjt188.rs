@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -184,4 +185,29 @@ async fn broken_bytes_and_other_meters_get_no_reply() {
     let log = call(&engine, "get_frames", json!({"limit": 1000})).await;
     let problem = |name: &str| log["frames"].as_array().unwrap().iter().any(|frame| frame["problem"] == name);
     assert!(problem("malformed") && problem("unknownUnit"));
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let (dir, _engine, _meter) = water().await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("total", "556677"),
+        ("settled", "12.34"),
+        ("clock", "20150511220131"),
+        ("status", "33825"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for (name, value) in [("total", "12.34"), ("clock", "20261231235958")] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let can = |poll: &Poll, name: &str| poll.unlockable(&poll.points()[poll.find(name).unwrap()]);
+    assert!(can(&poll, "total") && can(&poll, "clock") && !can(&poll, "settled") && !can(&poll, "status"));
+    let total = poll.find("total").unwrap();
+    assert!(poll.encode(total, "1000000").unwrap_err().contains("too large"));
 }

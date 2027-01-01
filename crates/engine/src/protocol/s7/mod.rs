@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use crate::bank::Slot;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 
+pub(crate) mod client;
 mod pdu;
 mod szl;
 
@@ -184,6 +185,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
                     device: ctx.only(|device, _| device.id.clone()),
                     request: &raw,
                     response: Some(&reply),
+                    unasked: true,
                     summary: "connect".into(),
                     ..Record::default()
                 });
@@ -208,6 +210,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
                     device: Some(device),
                     request: &raw,
                     response: Some(&reply),
+                    unasked: answer.summary.starts_with("setup communication"),
                     summary: answer.summary,
                     exception: answer.error,
                     ..Record::default()

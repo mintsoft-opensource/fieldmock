@@ -2,3 +2,7 @@ schema: 1
 devices:
   - { id: power-meter-1, name: 전력량계 1, map: power-meter, host: 127.0.0.1, port: 5020, unitId: 1 }
   - { id: temp-sensor-1, name: 온습도 센서 1, map: temp-sensor, host: 127.0.0.1, port: 5020, unitId: 2 }
+  - { id: solar-inverter-1, name: 태양광 인버터 1, map: solar-inverter, host: 127.0.0.1, port: 5020, unitId: 3 }
+  - { id: pcs-1, name: PCS 1, map: pcs, host: 127.0.0.1, port: 5020, unitId: 4 }
+  - { id: bss-1, name: BSS 1, map: bss, host: 127.0.0.1, port: 5020, unitId: 5 }
+  - { id: ess-1, name: ESS 1, map: ess, host: 127.0.0.1, port: 5020, unitId: 6 }

@@ -81,6 +81,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
             (device.id.clone(), [&header[..4], &size, &header[6..], &reply].concat(), exception)
         });
         ctx.log(Record {
+            unasked: false,
             peer: peer.to_string(),
             unit,
             device: answer.as_ref().map(|(id, _, _)| id.clone()),

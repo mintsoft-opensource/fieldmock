@@ -1,15 +1,16 @@
 'use client';
 
-import { PlusIcon, XIcon } from 'lucide-react';
-import { useState } from 'react';
+import { cn } from 'cn';
+import { LockIcon, PlusIcon, XIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { CommitInput, Field, Select } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { call } from '@/lib/api';
-import { isBitArea, isNumeric, uniqueName } from '@/lib/edit';
+import { fixedValue, isBitArea, isNumeric, uniqueName } from '@/lib/edit';
+import type { Translate } from '@/lib/i18n';
 import { usePreferences } from '@/lib/preferences';
 import { type BitField, type Device, type Point, type PointView, type Source, SOURCES, type SourceKind } from '@/lib/types';
 
-type Translate = (ko: string, en: string) => string;
 
 const sourceName = (kind: SourceKind, t: Translate) =>
   ({
@@ -60,7 +61,7 @@ export function Inspector({
   const number = (label: string, value: number | undefined, commit: (value: number) => void) => (
     <Field label={label}>
       <CommitInput
-        className="border-input font-mono"
+        className="boxed digits"
         disabled={!editable}
         value={String(value ?? 0)}
         onCommit={(text) => {
@@ -70,15 +71,13 @@ export function Inspector({
     </Field>
   );
   const setSource = (fields: Partial<Source>) => source && onChange({ source: { ...source, ...fields } });
-  const fixedValue = (text: string) => (point.type === 'bool' ? text === 'true' : point.type === 'string' || !text.trim() || Number.isNaN(Number(text)) ? text : Number.isSafeInteger(Number(text)) || /[.e]/i.test(text) ? Number(text) : text);
 
   return (
-    <section className="flex flex-col gap-3" aria-label={point.name}>
-      <h3 className="text-sm font-semibold break-words">{point.name}</h3>
-      {view && device && <LiveValue key={device.config.id} device={device.config.id} view={view} fail={fail} />}
-      <div className="grid grid-cols-4 gap-3 min-[1100px]:grid-cols-2">
+    <section className="flex flex-col gap-4" aria-label={point.name}>
+      {view && device && <LiveValue key={device.config.id} device={device.config.id} view={view} unit={point.unit} large fail={fail} />}
+      <div className="grid grid-cols-2 gap-x-2.5 gap-y-3">
         <Field label={t('설명', 'Description')} className="col-span-2">
-          <CommitInput className="border-input" disabled={!editable} value={point.description ?? ''} onCommit={(description) => onChange({ description })} />
+          <CommitInput className="boxed" disabled={!editable} value={point.description ?? ''} onCommit={(description) => onChange({ description })} />
         </Field>
         {!isBitArea(point) || area === 'coil' ? (
           <Field label={t('클라이언트 쓰기', 'Client writes')}>
@@ -108,7 +107,7 @@ export function Inspector({
             />
           </Field>
         )}
-        <Field label={t('값 생성', 'Generated value')}>
+        <Field label={t('값 생성', 'Generated value')} className="col-span-2">
           <Select
             disabled={!editable}
             value={source?.kind ?? ('none' as SourceKind | 'none')}
@@ -117,11 +116,11 @@ export function Inspector({
           />
         </Field>
         {source?.kind === 'fixed' && (
-          <Field label={t('값', 'Value')}>
+          <Field label={t('값', 'Value')} className="col-span-2">
             {point.type === 'bool' ? (
               <Select disabled={!editable} value={[true, 1, '1', 'true'].includes(source.value ?? false) ? 'true' : 'false'} options={['true', 'false']} onChange={(value) => setSource({ value: value === 'true' })} />
             ) : (
-              <CommitInput className="border-input font-mono" disabled={!editable} value={String(source.value ?? '')} onCommit={(text) => setSource({ value: fixedValue(text) })} />
+              <CommitInput className="boxed digits" disabled={!editable} value={String(source.value ?? '')} onCommit={(text) => setSource({ value: fixedValue(point.type, text) })} />
             )}
           </Field>
         )}
@@ -139,9 +138,10 @@ export function Inspector({
   );
 }
 
-export function LiveValue({ device, view, fail }: { device: string; view: PointView; fail: (error: unknown) => void }) {
+export function LiveValue({ device, view, unit, large, fail }: { device: string; view: PointView; unit?: string; /** 값을 표시창으로 크게 보인다 */ large?: boolean; fail: (error: unknown) => void }) {
   const { t } = usePreferences();
   const [text, setText] = useState('');
+  const raw = view.raw.map((word) => word.toString(16).toUpperCase().padStart(4, '0')).join(' ');
   const hold = () =>
     call('write_point', { device, point: view.name, value: text }).then(
       () => setText(''),
@@ -155,10 +155,31 @@ export function LiveValue({ device, view, fail }: { device: string; view: PointV
         if (text.trim()) void hold();
       }}
     >
-      <span className="text-muted-foreground">{t('현재값', 'Live')}</span>
-      <span className="font-mono">{view.text}</span>
-      <span className="font-mono text-xs text-muted-foreground">{view.raw.map((word) => word.toString(16).toUpperCase().padStart(4, '0')).join(' ')}</span>
-      <input className="cell w-28 border-input font-mono" aria-label={t('고정할 값', 'Value to hold')} placeholder={t('고정할 값', 'Value to hold')} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.code === 'KeyZ' && event.stopPropagation()} />
+      {large ? (
+        <div className="inset-box w-full px-4 pt-3.5 pb-3">
+          <p className="flex items-center justify-between gap-2 text-xs leading-4 font-medium text-muted-foreground">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="led size-1.5 shrink-0 rounded-full" aria-hidden />
+              <span className="truncate">{t('현재값', 'Live')}</span>
+            </span>
+            {view.held && (
+              <span className="flex shrink-0 items-center gap-1 font-medium text-warning">
+                <LockIcon className="size-3" aria-hidden />
+                {t('고정', 'Held')}
+              </span>
+            )}
+          </p>
+          <p className="mt-2.5 flex flex-wrap items-baseline gap-x-2 select-text">
+            <span className={cn('digits min-w-0 leading-none font-semibold tracking-[-0.04em] break-all', view.text.length > 12 ? 'text-lg' : view.text.length > 8 ? 'text-[26px]' : 'text-[40px]')}>{view.text}</span>
+            {unit && <span className="text-sm text-muted-foreground">{unit}</span>}
+          </p>
+          <Trend view={view} />
+          <p className="font-mono text-[11px] leading-4 break-all text-muted-foreground select-text">{raw}</p>
+        </div>
+      ) : (
+        <span className="font-mono text-xs text-muted-foreground select-text">{raw}</span>
+      )}
+      <input className={cn('cell boxed h-8 digits placeholder:font-sans placeholder:tracking-normal', large ? 'w-0 flex-1' : 'w-36')} aria-label={t('고정할 값', 'Value to hold')} placeholder={t('고정할 값', 'Value to hold')} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.code === 'KeyZ' && event.stopPropagation()} />
       <Button type="submit" size="sm" variant="outline" disabled={!text.trim()}>
         {t('고정', 'Hold')}
       </Button>
@@ -168,6 +189,27 @@ export function LiveValue({ device, view, fail }: { device: string; view: PointV
         </Button>
       )}
     </form>
+  );
+}
+
+const KEPT = 90;
+
+/** 이 화면을 연 뒤로 읽은 값의 추이 */
+function Trend({ view }: { view: PointView }) {
+  const [values, setValues] = useState<number[]>([]);
+  useEffect(() => {
+    const value = view.text === 'true' ? 1 : view.text === 'false' ? 0 : Number(view.text);
+    if (view.text.trim() && Number.isFinite(value)) setValues((values) => [...values, value].slice(-KEPT));
+  }, [view]);
+  const low = Math.min(...values);
+  const span = Math.max(...values) - low;
+  const line = values.map((value, index) => `${(((KEPT - values.length + index) / (KEPT - 1)) * 100).toFixed(2)},${(span ? 30 - ((value - low) / span) * 28 : 16).toFixed(2)}`);
+  return (
+    <svg className="mt-3 mb-2 h-11 w-full border-b border-foreground/10" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden>
+      <line x1="0" x2="100" y1="16" y2="16" className="stroke-foreground/12" strokeDasharray="1 3" vectorEffect="non-scaling-stroke" />
+      {values.length > 1 && <polygon points={`${line[0]!.split(',')[0]},32 ${line.join(' ')} 100,32`} className="fill-primary/12" />}
+      {values.length > 1 && <polyline points={line.join(' ')} fill="none" className="stroke-primary" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
+    </svg>
   );
 }
 
@@ -183,13 +225,13 @@ function Bits({ bits, view, editable, onChange }: { bits: BitField[]; view: Poin
   return (
     <div className="flex flex-col gap-1">
       {bits.map((bit, index) => (
-        <div key={index} className="flex flex-wrap items-center gap-2 border-t pt-2 text-[13px]">
-          <CommitInput aria-label={t('비트 이름', 'Bit name')} className="w-36 border-input" disabled={!editable} value={bit.name} onCommit={(name) => set(index, { name: name.trim() })} />
+        <div key={index} className="flex flex-wrap items-center gap-1.5 border-t pt-2 text-[13px]">
+          <CommitInput aria-label={t('비트 이름', 'Bit name')} className="w-36 boxed" disabled={!editable} value={bit.name} onCommit={(name) => set(index, { name: name.trim() })} />
           <span className="text-xs text-muted-foreground">{t('비트', 'bit')}</span>
-          <CommitInput aria-label={t('시작 비트', 'First bit')} className="w-10 border-input font-mono" disabled={!editable} value={String(bit.bit)} onCommit={(text) => { const value = small(text, 0, 15); if (value !== null) set(index, { bit: value }); }} />
+          <CommitInput aria-label={t('시작 비트', 'First bit')} className="w-10 boxed digits" disabled={!editable} value={String(bit.bit)} onCommit={(text) => { const value = small(text, 0, 15); if (value !== null) set(index, { bit: value }); }} />
           <span className="text-xs text-muted-foreground">{t('개수', 'width')}</span>
-          <CommitInput aria-label={t('비트 개수', 'Width')} className="w-10 border-input font-mono" disabled={!editable} value={String(bit.width ?? 1)} onCommit={(text) => { const value = small(text, 1, 16); if (value !== null) set(index, { width: value }); }} />
-          <CommitInput aria-label={t('값 이름', 'Value names')} className="min-w-40 flex-1 border-input" placeholder={t('값 이름: 0=정지, 1=자동', 'Value names: 0=off, 1=auto')} disabled={!editable} value={labels(bit)} onCommit={(text) => set(index, { labels: parse(text) })} />
+          <CommitInput aria-label={t('비트 개수', 'Width')} className="w-10 boxed digits" disabled={!editable} value={String(bit.width ?? 1)} onCommit={(text) => { const value = small(text, 1, 16); if (value !== null) set(index, { width: value }); }} />
+          <CommitInput aria-label={t('값 이름', 'Value names')} className="min-w-40 flex-1 boxed" placeholder={t('값 이름: 0=정지, 1=자동', 'Value names: 0=off, 1=auto')} disabled={!editable} value={labels(bit)} onCommit={(text) => set(index, { labels: parse(text) })} />
           <span className="w-24 truncate font-mono text-xs">{view?.bits?.[index] && `${view.bits[index].value} ${view.bits[index].label ?? ''}`}</span>
           {editable && (
             <Button variant="ghost" size="icon-xs" aria-label={t('비트 삭제', 'Remove bit')} onClick={() => onChange(bits.toSpliced(index, 1))}>
@@ -202,7 +244,7 @@ function Bits({ bits, view, editable, onChange }: { bits: BitField[]; view: Poin
         <Button
           size="xs"
           variant="ghost"
-          className="self-start"
+          className="-ms-2 self-start"
           onClick={() => {
             const free = bits.reduce((next, bit) => Math.max(next, bit.bit + (bit.width ?? 1)), 0);
             onChange([...bits, { name: uniqueName(bits as unknown as Point[], 'bit'), bit: Math.min(free, 15) }]);

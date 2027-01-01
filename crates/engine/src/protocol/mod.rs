@@ -696,6 +696,8 @@ pub struct Record<'a> {
     pub exception: Option<u8>,
     /// 응답하지 않은 이유: `unknownUnit` | `malformed`
     pub problem: Option<&'static str>,
+    /// 서버가 스스로 보낸 것, 받았다는 확인, 접속을 맺고 끊는 절차다. 기록에는 남기고 클라이언트의 요청으로 세지 않는다
+    pub unasked: bool,
 }
 
 /// 서버 하나가 엔진을 보는 창. 복제해서 접속마다 들고 다닌다.
@@ -761,6 +763,7 @@ impl Context {
             summary: shorten(record.summary),
             exception: record.exception,
             problem: record.problem,
+            unasked: record.unasked,
         });
     }
 }

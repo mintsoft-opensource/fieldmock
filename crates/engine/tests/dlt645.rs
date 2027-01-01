@@ -5,6 +5,8 @@ mod common;
 use std::time::Duration;
 
 use common::{call, free_tcp_port, running};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use fieldmock_engine::{Engine, Origin};
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
@@ -219,4 +221,38 @@ async fn bad_maps_and_addresses_are_refused() {
         .await
         .unwrap_err();
     assert!(error.contains("12 decimal digits"), "{error}");
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let (dir, engine, _meter) = start().await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("energy", "1234.56"),
+        ("ua", "220.1"),
+        ("power", "-1.2345"),
+        ("demand", "3.5"),
+        ("status", "4660"),
+        ("label", "AB1"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for (name, value) in [("ua", "231.9"), ("power", "-0.5"), ("date", "26123104"), ("label", "XY")] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let can = |poll: &Poll, name: &str| poll.unlockable(&poll.points()[poll.find(name).unwrap()]);
+    assert!(!can(&poll, "demand") && can(&poll, "status"));
+    // 전압은 네 자리다
+    let ua = poll.find("ua").unwrap();
+    assert!(poll.encode(ua, "1000").unwrap_err().contains("too large"));
+    let status = poll.find("status").unwrap();
+    assert_eq!(poll.write(status, vec![1]).await.err(), Some(Failure::Exception(4)));
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(ua).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(ua).await.is_ok());
 }

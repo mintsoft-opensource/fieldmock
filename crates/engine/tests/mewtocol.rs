@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use common::{call, free_tcp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -169,4 +171,48 @@ async fn broken_bytes_and_other_stations_get_no_reply() {
     let log = call(&engine, "get_frames", json!({"limit": 1000})).await;
     let problem = |name: &str| log["frames"].as_array().unwrap().iter().any(|frame| frame["problem"] == name);
     assert!(problem("malformed") && problem("unknownUnit"));
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let port = free_tcp_port();
+    let map = json!({"id": "plc", "name": "PLC", "family": "mewtocol", "order": "CDAB", "points": [
+        {"name": "total", "at": "DT1200", "type": "uint32"},
+        {"name": "ratio", "at": "LD5", "type": "float64"},
+        {"name": "word", "at": "WR20", "type": "int16"},
+        {"name": "half", "at": "FL7", "type": "uint8", "byte": "high"},
+        {"name": "run", "at": "R10A", "type": "bool"},
+        {"name": "next", "at": "R10B", "type": "bool"},
+        {"name": "label", "at": "DT100", "type": "string", "length": 90},
+        {"name": "locked", "at": "DT1300", "type": "uint16", "access": "r"},
+        {"name": "sensor", "at": "X1", "type": "bool"}
+    ]});
+    let (dir, engine) = running(map, json!({"protocol": "mewtocol", "port": port, "unitId": 7})).await;
+    call(&engine, "write_point", json!({"device": "d1", "point": "next", "value": true})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    let long = "x".repeat(90);
+    for (name, value) in [
+        ("total", "4000000000"),
+        ("ratio", "-2.5"),
+        ("word", "-7"),
+        ("half", "9"),
+        ("run", "true"),
+        ("label", long.as_str()),
+    ] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    // 45워드는 보통 프레임에 담기지 않는다
+    assert_eq!(poll.frames[0].0, sealed("<07#RDD0010000144"));
+    for (name, sent) in [("next", "%07#RCSR010B"), ("word", "%07#RCCR00200020")] {
+        let index = poll.find(name).unwrap();
+        poll.read(index).await.unwrap();
+        assert_eq!(poll.frames[0].0, sealed(sent));
+    }
+    let locked = poll.find("locked").unwrap();
+    assert_eq!(poll.write(locked, vec![1]).await.err(), Some(Failure::Exception(65)));
+    let sensor = poll.find("sensor").unwrap();
+    assert!(!poll.unlockable(&poll.points()[sensor]));
 }

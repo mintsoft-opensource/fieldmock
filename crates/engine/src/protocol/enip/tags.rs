@@ -78,12 +78,12 @@ fn code(kind: DataType) -> Option<u16> {
     })
 }
 
-fn size(kind: DataType) -> usize {
+pub fn size(kind: DataType) -> usize {
     if kind == DataType::Bool { 1 } else { kind.bytes() }
 }
 
 /// 범위, 이름, 원소 번호로 나눈다.
-fn split(at: &str) -> Result<(Option<&str>, &str, Option<u32>), String> {
+pub fn split(at: &str) -> Result<(Option<&str>, &str, Option<u32>), String> {
     let at = at.trim();
     let bad = |reason: &str| format!("\"{at}\": {reason}");
     let (program, rest) = match at.get(..8) {

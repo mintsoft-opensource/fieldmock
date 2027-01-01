@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use common::{call, free_tcp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -89,4 +90,37 @@ async fn only_the_known_fields_are_accepted() {
         .map(|issue| issue["code"].as_str().unwrap())
         .collect();
     assert_eq!(codes, ["at", "at", "overlap"]);
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_the_stream() {
+    for options in [
+        json!({"intervalMs": 20}),
+        json!({"intervalMs": 300, "checksum": false, "unit": "lb"}),
+    ] {
+        let (dir, engine, _scale) = start(options).await;
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        for (values, want) in [
+            (
+                json!({"gross": 12.34, "tare": 2.05, "motion": true}),
+                ["12.34", "2.05", "true", "false"],
+            ),
+            (
+                json!({"gross": -1.5, "tare": 0, "motion": false, "overload": true}),
+                ["-1.5", "0", "false", "true"],
+            ),
+        ] {
+            set(&engine, values).await;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            for (index, want) in want.into_iter().enumerate() {
+                assert_eq!(poll.read(index).await.unwrap().value.to_string(), want, "{index}");
+                assert!(poll.frames[0].0.is_empty() && poll.frames[0].1.len() >= 17);
+            }
+        }
+        assert!(!poll.unlockable(&poll.points()[1]));
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_ok());
+    }
 }

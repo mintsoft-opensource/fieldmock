@@ -53,6 +53,38 @@ impl Format {
     }
 }
 
+impl Format {
+    fn decode(self, bytes: &[u8]) -> Option<f64> {
+        let mut bytes = bytes.to_vec();
+        let negative = self.signed && *bytes.last()? & 0x80 != 0;
+        if self.signed {
+            *bytes.last_mut()? &= 0x7f;
+        }
+        let digits = bytes.iter().rev().try_fold(0u64, |sum, byte| {
+            (byte >> 4 < 10 && byte & 15 < 10).then(|| sum * 100 + u64::from(byte >> 4) * 10 + u64::from(byte & 15))
+        })?;
+        let value = digits as f64 / 10f64.powi(self.decimals);
+        Some(if negative { -value } else { value })
+    }
+}
+
+/// 표시 다음에 온 자료에서 값 하나를 꺼낸다. 단말에 없는 값(EE)이면 안쪽이 `None` 이다.
+pub fn find((kind, _, field): Key, data: &[u8]) -> Option<Option<f64>> {
+    let rest = data.get(5..)?;
+    let (tariffs, rest) = if kind == 25 { (0, rest) } else { (*rest.first()?, &rest[1..]) };
+    let formats = fields(kind, tariffs.min(12).into());
+    // 요율 수가 적은 단말에는 그 순번의 값이 없다
+    let Some(format) = formats.get(usize::from(field)) else {
+        return Some(None);
+    };
+    let start: usize = formats[..usize::from(field)].iter().map(|format| format.bytes).sum();
+    let bytes = rest.get(start..start + format.bytes)?;
+    if bytes.iter().all(|byte| *byte == MISSING) {
+        return Some(None);
+    }
+    format.decode(bytes).map(Some)
+}
+
 /// 항목 주소 `0C.F25.P1.0` 의 정보 종류, 측정점, 값 순번
 pub type Key = (u8, u16, u16);
 

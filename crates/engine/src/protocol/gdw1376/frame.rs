@@ -11,7 +11,7 @@ const UP: u8 = 0x80;
 const STARTER: u8 = 0x40;
 const HAS_TIME: u8 = 0x80;
 /// 한 프레임으로 끝나는 메시지 (FIR, FIN)
-const SINGLE: u8 = 0x60;
+pub const SINGLE: u8 = 0x60;
 const CONFIRM: u8 = 0x10;
 
 /// 링크 기능 코드 (4.3.3.1)
@@ -111,6 +111,23 @@ impl Frame {
 
     pub fn function(&self) -> u8 {
         self.control & 15
+    }
+
+    pub fn wants_confirmation(&self) -> bool {
+        self.seq & CONFIRM != 0
+    }
+
+    /// 전부 확인 (AFN 00 F1)
+    pub fn confirm(&self, function: u8) -> Frame {
+        Frame {
+            control: function,
+            master: 0,
+            afn: 0,
+            seq: SINGLE | self.seq & 15,
+            data: unit(0, 1).to_vec(),
+            time: Vec::new(),
+            ..self.clone()
+        }
     }
 
     pub fn is_whole(&self) -> bool {

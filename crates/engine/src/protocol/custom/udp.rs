@@ -73,7 +73,7 @@ impl Protocol for CustomUdp {
 }
 
 /// 주기 전송을 받을 곳. 이 컴퓨터에만 연 기기는 이 컴퓨터로만 보낸다.
-fn push_target(device: &DeviceConfig, layout: &Layout) -> Result<Option<SocketAddr>, String> {
+pub(super) fn push_target(device: &DeviceConfig, layout: &Layout) -> Result<Option<SocketAddr>, String> {
     if !layout.push {
         return Ok(None);
     }

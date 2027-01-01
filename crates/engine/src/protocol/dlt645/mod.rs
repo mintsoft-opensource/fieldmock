@@ -10,6 +10,7 @@ use crate::bank::{Bank, Fault, Slot};
 use crate::workspace::DeviceConfig;
 
 pub mod bcd;
+pub(crate) mod client;
 
 /// 읽기 응답의 데이터 영역 최대 길이(6.2.5)
 const MAX_DATA: usize = 200;
@@ -35,6 +36,10 @@ impl Protocol for Dlt645 {
             .multidrop()
             .field(Field::text("address", "Meter address", "000000000001").help("Up to 12 decimal digits"))
             .field(Field::number("preamble", "Leading FE bytes", 4.0, 0.0, 4.0).help("Wake-up bytes sent before every reply"))
+            .field(
+                Field::text("password", "Password", "02000000")
+                    .help("8 hex digits: level, then password. The client in this app sends it when it writes; the server accepts any. Stored as plain text in workspace.yaml"),
+            )
             .address(
                 "data identifier, 8 hex digits DI3 DI2 DI1 DI0; add :N to send the value as N bytes (1-8)",
                 &["00010000", "02010100", "04001234:3"],
@@ -56,6 +61,7 @@ impl Protocol for Dlt645 {
 
     fn endpoint(&self, device: &DeviceConfig) -> Result<Endpoint, String> {
         bcd::address(device, 6)?;
+        client::password(device)?;
         endpoint_of(&self.meta(), device)
     }
 
@@ -280,17 +286,54 @@ impl Shape {
         }
     }
 
+    /// 배율 전의 정수를 데이터로
+    fn encode_raw(self, raw: i128) -> Vec<u8> {
+        match self {
+            Shape::Bcd(size) => bcd::encode(raw, size),
+            Shape::Demand => [bcd::encode(raw, 3), DEMAND_TIME.to_vec()].concat(),
+            Shape::Binary(size) | Shape::Text(size) => raw.to_le_bytes().into_iter().take(size).collect(),
+        }
+    }
+
+    fn encode_text(size: usize, text: &str) -> Vec<u8> {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.resize(size, 0);
+        bytes.reverse();
+        bytes
+    }
+
+    /// 데이터를 배율 전의 값으로. 길이나 숫자가 형식과 다르면 `None`
+    fn decode(self, data: &[u8], point: &Point) -> Option<Value> {
+        let digits = |data: &[u8]| {
+            let signed = matches!(
+                point.data_type,
+                DataType::Int8 | DataType::Int16 | DataType::Int32 | DataType::Int64
+            );
+            let raw = if signed {
+                bcd::decode_signed(data)
+            } else {
+                bcd::decode_unsigned(data)
+            };
+            raw.map(Value::from_i128)
+        };
+        match self {
+            Shape::Text(size) if data.len() == size => {
+                let text: Vec<u8> = data.iter().rev().copied().take_while(|byte| *byte != 0).collect();
+                String::from_utf8(text).ok().map(Value::Text)
+            }
+            Shape::Bcd(size) if data.len() == size => digits(data),
+            Shape::Demand if data.len() == 3 + DEMAND_TIME.len() => digits(&data[..3]),
+            Shape::Binary(size) if data.len() == size => Some(Value::from_i128(
+                data.iter().rev().fold(0, |sum, byte| sum << 8 | i128::from(*byte)),
+            )),
+            _ => None,
+        }
+    }
+
     fn encode(self, bank: &Bank, point: &Point) -> Option<Vec<u8>> {
         Some(match self {
-            Shape::Text(size) => {
-                let mut bytes = bank.value(point).to_string().into_bytes();
-                bytes.resize(size, 0);
-                bytes.reverse();
-                bytes
-            }
-            Shape::Bcd(size) => bcd::encode(bcd::raw(bank, point)?, size),
-            Shape::Demand => [bcd::encode(bcd::raw(bank, point)?, 3), DEMAND_TIME.to_vec()].concat(),
-            Shape::Binary(size) => bcd::raw(bank, point)?.to_le_bytes().into_iter().take(size).collect(),
+            Shape::Text(size) => Self::encode_text(size, &bank.value(point).to_string()),
+            _ => self.encode_raw(bcd::raw(bank, point)?),
         })
     }
 }
@@ -342,33 +385,12 @@ fn write(bank: &mut Bank, wanted: u32, data: &[u8]) -> Result<(), u8> {
             (id == wanted).then(|| (point.clone(), Shape::of(id, size, point)))
         })
         .ok_or(NO_DATA)?;
-    let sized = |size: usize| if data.len() == size { Ok(()) } else { Err(OTHER) };
-    let written = match shape {
-        Shape::Demand => return Err(NOT_ALLOWED),
-        Shape::Text(size) => {
-            sized(size)?;
-            let text: Vec<u8> = data.iter().rev().copied().take_while(|byte| *byte != 0).collect();
-            let text = String::from_utf8(text).map_err(|_| OTHER)?;
-            bank.set(&point.name, &Value::Text(text))
-        }
-        Shape::Bcd(size) => {
-            sized(size)?;
-            let signed = matches!(
-                point.data_type,
-                DataType::Int8 | DataType::Int16 | DataType::Int32 | DataType::Int64
-            );
-            let raw = if signed {
-                bcd::decode_signed(data)
-            } else {
-                bcd::decode_unsigned(data)
-            };
-            bcd::set_raw(bank, &point, raw.ok_or(OTHER)?)
-        }
-        Shape::Binary(size) => {
-            sized(size)?;
-            let raw = data.iter().rev().fold(0i128, |sum, byte| sum << 8 | i128::from(*byte));
-            bcd::set_raw(bank, &point, raw)
-        }
+    if shape == Shape::Demand {
+        return Err(NOT_ALLOWED);
+    }
+    let written = match shape.decode(data, &point).ok_or(OTHER)? {
+        Value::Text(text) => bank.set(&point.name, &Value::Text(text)),
+        raw => bcd::set_raw(bank, &point, raw.as_i128().ok_or(OTHER)?),
     };
     written.map_err(|fault| match fault {
         Fault::Unmapped => NO_DATA,

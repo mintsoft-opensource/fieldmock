@@ -145,21 +145,6 @@ export interface Cause {
   device: string;
 }
 
-export interface ReportRow {
-  point: string;
-  status: 'match' | 'mismatch' | 'exception' | 'timeout' | 'unpaired';
-  expected: string | null;
-  actual: string | null;
-  causes: Cause[];
-  certain: boolean;
-  detail: string | null;
-}
-
-export interface Report {
-  passed: boolean;
-  devices: { device: string; name: string; passed: boolean; matched: number; total: number; coincidences: number; rows: ReportRow[] }[];
-}
-
 export interface Frame {
   seq: number;
   time: number;
@@ -173,6 +158,16 @@ export interface Frame {
   summary: string;
   exception: number | null;
   problem: 'unknownUnit' | 'malformed' | null;
+}
+
+/** 서버에 접속했거나 요청을 보낸 상대 */
+export interface Client {
+  peer: string;
+  /** 접속이 없는 프로토콜이면 null */
+  connected: boolean | null;
+  since: number;
+  last: number | null;
+  requests: number;
 }
 
 export interface VariantResult {

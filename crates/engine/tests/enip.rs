@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -373,4 +375,63 @@ async fn broken_frames_do_not_stop_the_server() {
     let _ = other.read_to_end(&mut rest).await;
     assert!(rest.is_empty());
     plc.ask(&format!("4C {} 0100", symbol("parts")), "CC000000 C400 2A000000").await;
+}
+
+/// 다른 사람이 만든 서버로는 `tests/interop/enip_client.py` 가 확인한다
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let port = free_tcp_port();
+    let mut map = plc();
+    map["points"].as_array_mut().unwrap().push(fixed("Small", "uint8", json!(200)));
+    map["points"]
+        .as_array_mut()
+        .unwrap()
+        .push(fixed("Cell[2].Level[1]", "float64", json!(0.5)));
+    let (dir, engine) = running(map, json!({"protocol": "enip", "port": port})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("TotalCount", "534"),
+        ("Run", "true"),
+        ("Ratio", "0.75"),
+        ("Program:Main.Counter", "258"),
+        ("Level", "12.5"),
+        ("Recipe[3]", "3"),
+        ("Recipe[299]", "299"),
+        ("Small", "200"),
+        ("Cell[2].Level[1]", "0.5"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    // 1756-PM020 의 Read Tag 예제가 Unconnected Send 안에 들어 있다
+    let total = poll.find("TotalCount").unwrap();
+    poll.read(total).await.unwrap();
+    let message = [&bytes("4C 06 91 0A")[..], b"TotalCount", &bytes("01 00")].concat();
+    assert!(poll.frames[0].0.windows(message.len()).any(|part| part == message));
+
+    let mut fresh = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("TotalCount", "-5"),
+        ("Run", "false"),
+        ("Ratio", "-2.5"),
+        ("Program:Main.Counter", "65535"),
+        ("Level", "-1.5"),
+        ("Recipe[299]", "7"),
+        ("Small", "9"),
+        ("Cell[2].Level[1]", "1.25"),
+    ] {
+        let index = fresh.find(name).unwrap();
+        let raw = fresh.encode(index, value).unwrap();
+        fresh.write(index, raw).await.unwrap();
+        // 쓰기 전에 읽어 타입을 알아낸다
+        assert_eq!(fresh.frames.len(), 2, "{name}");
+        assert_eq!(fresh.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let serial = poll.find("Serial").unwrap();
+    assert_eq!(poll.write(serial, vec![0, 1]).await.err(), Some(Failure::Exception(0x0F)));
+
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

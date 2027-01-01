@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, transport};
 use crate::bank::Slot;
 
+pub(crate) mod client;
 mod command;
 mod device;
 

@@ -70,13 +70,13 @@ use property::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
-    class: u8,
-    code: u8,
+    pub class: u8,
+    pub code: u8,
 }
 
-const UNKNOWN_OBJECT: Failure = Failure { class: 1, code: 31 };
-const UNKNOWN_PROPERTY: Failure = Failure { class: 2, code: 32 };
-const INVALID_DATA_TYPE: Failure = Failure { class: 2, code: 9 };
+pub const UNKNOWN_OBJECT: Failure = Failure { class: 1, code: 31 };
+pub const UNKNOWN_PROPERTY: Failure = Failure { class: 2, code: 32 };
+pub const INVALID_DATA_TYPE: Failure = Failure { class: 2, code: 9 };
 const VALUE_OUT_OF_RANGE: Failure = Failure { class: 2, code: 37 };
 const WRITE_ACCESS_DENIED: Failure = Failure { class: 2, code: 40 };
 const INVALID_ARRAY_INDEX: Failure = Failure { class: 2, code: 42 };
@@ -98,7 +98,7 @@ enum Role {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kind {
-    code: u32,
+    pub code: u32,
     pub short: &'static str,
     long: &'static str,
     pub shape: Shape,
@@ -141,7 +141,7 @@ pub fn parse(at: &str) -> Result<(Kind, u32), String> {
     }
 }
 
-fn object_id(kind: u32, instance: u32) -> u32 {
+pub fn object_id(kind: u32, instance: u32) -> u32 {
     kind << 22 | instance
 }
 
@@ -655,8 +655,12 @@ fn put_value(out: &mut Vec<u8>, shape: Shape, value: f64) {
     }
 }
 
+pub fn commandable(kind: Kind) -> bool {
+    kind.role != Role::Input
+}
+
 fn accepts_commands(kind: Kind, point: &Point) -> bool {
-    kind.role != Role::Input && point.access == Access::Rw
+    commandable(kind) && point.access == Access::Rw
 }
 
 /// 맵에는 상태의 개수가 없으므로 타입이 담는 가장 큰 값을 쓴다.

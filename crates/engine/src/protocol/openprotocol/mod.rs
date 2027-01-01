@@ -17,6 +17,7 @@ use crate::bank::{Bank, Fault, Slot};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
+pub mod client;
 pub mod clock;
 
 const HEADER: usize = 20;
@@ -397,6 +398,10 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, tool: Arc<
     let mut active = Instant::now();
     let log = |request: &[u8], response: Option<&[u8]>, summary: String, problem| {
         ctx.log(Record {
+            // 통신 시작, 체결 결과와 그 확인, 접속 유지, 끊었다는 기록이다
+            unasked: request
+                .get(4..8)
+                .is_none_or(|mid| [b"0001", b"0005", b"0061", b"0062", b"9999"].iter().any(|known| *known == mid)),
             peer: peer.to_string(),
             device: ctx.only(|device, _| device.id.clone()),
             request,

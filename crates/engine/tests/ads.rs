@@ -3,6 +3,8 @@
 mod common;
 
 use common::{bytes, call, free_tcp_port, running, workspace};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use fieldmock_engine::{Engine, Origin};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde_json::json;
@@ -232,4 +234,48 @@ async fn addresses_and_the_net_id_are_checked() {
     call(&engine, "save_device", json!({"create": true, "device": device})).await;
     let error = engine.call("start_device", json!({"id": "d"}), Origin::App).await.unwrap_err();
     assert!(error.contains("not an AMS Net ID"), "{error}");
+}
+
+/// 다른 사람이 만든 서버로는 `tests/interop/ads_client.py` 가 확인한다
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let (dir, engine, _) = device().await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("temperature", "1.5"),
+        ("serial", "4660"),
+        ("label", "ab"),
+        ("low", "25.8"),
+        ("high", "9"),
+        ("locked", "false"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+        // 이름은 처음 한 번만 핸들을 묻는다
+        let named = poll.points()[index].at.starts_with("MAIN");
+        assert_eq!(poll.frames.len(), if named { 2 } else { 1 }, "{name}");
+        poll.read(index).await.unwrap();
+        assert_eq!(poll.frames.len(), 1, "{name}");
+    }
+    for (name, value) in [
+        ("temperature", "-2.25"),
+        ("label", "wxyz"),
+        ("label", "q"),
+        ("low", "-1.5"),
+        ("high", "200"),
+    ] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for name in ["serial", "locked"] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.write(index, vec![1]).await.err(), Some(Failure::Exception(0x704)), "{name}");
+    }
+    // 새 접속에서는 핸들을 다시 받는다
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

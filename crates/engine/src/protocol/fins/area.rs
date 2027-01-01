@@ -26,6 +26,11 @@ impl Area {
         Some((Area { code }, bits))
     }
 
+    /// 이 영역을 비트로 접근하는 코드
+    pub fn bit_code(self) -> u8 {
+        self.code ^ 0x80
+    }
+
     fn bank(bank: u8) -> Option<Area> {
         match bank {
             0..=0x0F => Some(Area { code: 0xA0 + bank }),

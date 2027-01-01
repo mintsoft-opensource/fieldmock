@@ -6,11 +6,12 @@ use fieldmock_core::Point;
 use prost::Message as _;
 
 use crate::bank::{Bank, Fault, Slot};
-use crate::protocol::mqtt::client::{self, App};
+use crate::protocol::mqtt::client::{self as mqtt, App};
 use crate::protocol::mqtt::codec::{Connect, Message};
 use crate::protocol::mqtt::{login, payload};
 use crate::protocol::{Context, Field, Meta, Protocol, Starting, Support};
 
+pub mod client;
 mod proto;
 
 use proto::{Metric, Payload, Raw};
@@ -73,7 +74,7 @@ impl Protocol for Sparkplug {
                     return Err(format!("the Sparkplug id {id:?} cannot contain /, + or #"));
                 }
             }
-            client::launch(ctx, node).await
+            mqtt::launch(ctx, node).await
         })
     }
 }
@@ -116,14 +117,17 @@ fn metrics(bank: &Bank, pick: impl Fn(&Point) -> bool) -> Vec<Metric> {
         .collect()
 }
 
+/// `kind` 의 첫 글자를 뺀 이름(`BIRTH`, `DATA`, `CMD`)으로 만든 토픽
+fn topic(group: &str, node: &str, kind: &str, device: Option<&str>) -> String {
+    match device {
+        Some(device) => format!("spBv1.0/{group}/D{kind}/{node}/{device}"),
+        None => format!("spBv1.0/{group}/N{kind}/{node}"),
+    }
+}
+
 impl Node {
-    /// `kind` 의 첫 글자를 뺀 이름(`BIRTH`, `DATA`, `CMD`)으로 만든 토픽
     fn topic(&self, kind: &str, device: Option<&str>) -> String {
-        let (group, node) = (&self.group, &self.node);
-        match device {
-            Some(device) => format!("spBv1.0/{group}/D{kind}/{node}/{device}"),
-            None => format!("spBv1.0/{group}/N{kind}/{node}"),
-        }
+        topic(&self.group, &self.node, kind, device)
     }
 
     fn bd_seq(&self) -> Metric {
@@ -219,7 +223,7 @@ impl App for Node {
     }
 
     fn period(&self) -> Duration {
-        client::period(&self.ctx)
+        mqtt::period(&self.ctx)
     }
 
     fn online(&mut self) -> Vec<Message> {

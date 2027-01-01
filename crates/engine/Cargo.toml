@@ -13,6 +13,7 @@ csv = "1"
 fieldmock-core = { path = "../core" }
 prost = "0.14"
 quick-xml = "0.43"
+encoding_rs = "0.8"
 rand = "0.9"
 rustdds = { version = "0.15", default-features = false }
 serde = { version = "1", features = ["derive"] }

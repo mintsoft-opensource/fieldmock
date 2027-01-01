@@ -15,6 +15,7 @@ use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting,
 use crate::bank::{Bank, Slot};
 use crate::workspace::DeviceConfig;
 
+pub mod client;
 mod data;
 mod frame;
 
@@ -168,6 +169,7 @@ async fn keep_alive(stream: &mut dyn Stream, peer: &str, ctx: &Context, link: &m
         peer: peer.into(),
         device: Some(id),
         request: &bytes,
+        unasked: true,
         summary: format!("AFN 02 F{kind} {name}"),
         ..Record::default()
     });
@@ -210,7 +212,9 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, link: Option<&mut Link>) -> O
         denied = (reply.afn == 0).then_some(2);
         reply.build()
     });
-    if done.is_some() && !frame.is_request() && frame.afn == 0 {
+    // 로그인과 심박에 대한 답
+    let confirmation = done.is_some() && !frame.is_request() && frame.afn == 0;
+    if confirmation {
         let confirmed = is_confirmed(&frame);
         summary.push_str(if confirmed { " confirmed" } else { " denied" });
         denied = (!confirmed).then_some(2);
@@ -225,6 +229,7 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, link: Option<&mut Link>) -> O
         }
     }
     ctx.log(Record {
+        unasked: confirmation,
         peer: peer.into(),
         unit: 0,
         problem: done.is_none().then_some("unknownUnit"),

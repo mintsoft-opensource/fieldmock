@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { FormDialog, FormRow, Note, Select } from '@/components/common';
+import { SerialPort } from '@/components/SerialPort';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -55,10 +56,10 @@ export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { in
     if (value === null || value === '') return field.required ? t('꼭 필요한 값입니다', 'Required') : null;
     if (field.kind !== 'number') return null;
     if (typeof value !== 'number') return t('숫자를 넣으세요', 'Enter a number');
-    if ((field.min !== null && value < field.min) || (field.max !== null && value > field.max)) return t(`${field.min ?? ''}~${field.max ?? ''} 사이여야 합니다`, `Must be between ${field.min ?? ''} and ${field.max ?? ''}`);
+    if ((field.min !== null && value < field.min) || (field.max !== null && value > field.max)) return t('{0}~{1} 사이여야 합니다', 'Must be between {0} and {1}', [field.min ?? '', field.max ?? '']);
     return null;
   };
-  const ok = device.name.trim() !== '' && portOk && unitOk && !!protocol?.ready && [...wire, ...rest].every((field) => !problem(field));
+  const ok = device.name.trim() !== '' && portOk && unitOk && !!protocol?.ready && (transport !== 'serial' || !!String(options.serial ?? '').trim()) && [...wire, ...rest].every((field) => !problem(field));
 
   const save = async () => {
     setBusy(true);
@@ -78,7 +79,7 @@ export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { in
 
   return (
     <FormDialog
-      title={create ? t('기기 추가', 'Add device') : t(`${initial.name} 설정`, `${initial.name} settings`)}
+      title={create ? t('서버 추가', 'Add device') : t('{0} 설정', '{0} settings', [initial.name])}
       onClose={onClose}
       footer={
         <>
@@ -129,18 +130,18 @@ export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { in
             <FormRow
               label={t('포트', 'Port')}
               error={portOk ? null : t('1~65535 사이여야 합니다', 'Must be between 1 and 65535')}
-              hint={protocol?.standardPort && protocol.standardPort !== protocol.defaultPort ? t(`규격 포트는 ${protocol.standardPort} 입니다`, `The standard port is ${protocol.standardPort}`) : undefined}
+              hint={protocol?.standardPort && protocol.standardPort !== protocol.defaultPort ? t('규격 포트는 {0} 입니다', 'The standard port is {0}', [protocol.standardPort]) : undefined}
             >
-              <Input className="w-32 font-mono" value={text.port} aria-invalid={!portOk} onChange={(event) => setText({ ...text, port: event.target.value })} />
+              <Input className="digits w-32" value={text.port} aria-invalid={!portOk} onChange={(event) => setText({ ...text, port: event.target.value })} />
             </FormRow>
           )}
           {unit && (
-            <FormRow label={term(unit.label, language)} error={unitOk ? null : t(`${unit.min}~${unit.max} 사이여야 합니다`, `Must be between ${unit.min} and ${unit.max}`)}>
-              <Input className="w-32 font-mono" value={text.unit} aria-invalid={!unitOk} onChange={(event) => setText({ ...text, unit: event.target.value })} />
+            <FormRow label={term(unit.label, language)} error={unitOk ? null : t('{0}~{1} 사이여야 합니다', 'Must be between {0} and {1}', [unit.min, unit.max])}>
+              <Input className="digits w-32" value={text.unit} aria-invalid={!unitOk} onChange={(event) => setText({ ...text, unit: event.target.value })} />
             </FormRow>
           )}
           {listens && (
-            <FormRow label={t('접속 범위', 'Who can connect')} hint={t('같은 포트의 기기에 함께 적용됩니다', 'Applies to every device on this port')}>
+            <FormRow label={t('접속 범위', 'Who can connect')} hint={t('같은 포트의 서버에 함께 적용됩니다', 'Applies to every device on this port')}>
               <Select
                 value={everyone ? 'all' : 'local'}
                 onChange={(value) => setDevice({ ...device, host: value === 'all' ? '0.0.0.0' : '127.0.0.1' })}
@@ -151,9 +152,9 @@ export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { in
               />
             </FormRow>
           )}
-          {listens && everyone && <Note>{t('네트워크의 누구나 이 기기에 접속할 수 있습니다. 읽기와 쓰기는 프로토콜과 항목의 쓰기 설정을 따릅니다. 믿을 수 있는 네트워크에서만 여세요.', 'Anyone on the network can connect to this device. What they can read and write depends on the protocol and on the write setting of each point. Use it only on a network you trust.')}</Note>}
+          {listens && everyone && <Note>{t('네트워크의 누구나 이 서버에 접속할 수 있습니다. 읽기와 쓰기는 프로토콜과 항목의 쓰기 설정을 따릅니다. 믿을 수 있는 네트워크에서만 여세요.', 'Anyone on the network can connect to this device. What they can read and write depends on the protocol and on the write setting of each point. Use it only on a network you trust.')}</Note>}
         </Group>
-        {rest.length > 0 && <Group title={t(`${protocol!.name} 설정`, `${protocol!.name} settings`)}>{rest.map(option)}</Group>}
+        {rest.length > 0 && <Group title={t('{0} 설정', '{0} settings', [protocol!.name])}>{rest.map(option)}</Group>}
       </form>
     </FormDialog>
   );
@@ -161,8 +162,8 @@ export function DeviceForm({ initial, create, snapshot, onClose, onSaved }: { in
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="mt-3 flex flex-col gap-3">
-      <h3 className="border-b pb-1 text-sm font-semibold">{title}</h3>
+    <section className="mt-2 flex flex-col gap-3 border-t pt-4">
+      <h3 className="text-[13px] font-semibold">{title}</h3>
       {children}
     </section>
   );
@@ -175,6 +176,7 @@ function Option({ field, value, problem, onChange }: { field: OptionField; value
   const { language } = usePreferences();
   const [text, setText] = useState(String(value ?? field.default ?? ''));
   const [touched, setTouched] = useState(false);
+  const [typing, setTyping] = useState(false);
   const row = { label: term(field.label, language), hint: field.help ? term(field.help, language) : undefined };
   if (field.kind === 'flag')
     return (
@@ -188,6 +190,12 @@ function Option({ field, value, problem, onChange }: { field: OptionField; value
     return (
       <FormRow {...row}>
         <Select value={String(value ?? field.default ?? '')} onChange={(next) => onChange(next === field.default ? undefined : next)} options={field.choices} />
+      </FormRow>
+    );
+  if (field.key === 'serial')
+    return (
+      <FormRow label={row.label} hint={typing ? row.hint : undefined}>
+        <SerialPort className="flex-col" label={row.label} value={String(value ?? '')} onChange={onChange} onTyping={setTyping} />
       </FormRow>
     );
   // 아직 손대지 않은 필수 칸은 안내만 하고 오류로 칠하지 않는다

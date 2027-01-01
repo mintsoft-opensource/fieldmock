@@ -6,6 +6,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{call, running, workspace};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use fieldmock_engine::{Engine, Origin};
 use rand::RngCore;
 use rustdds::no_key::DataReaderCdr;
@@ -162,4 +164,35 @@ async fn only_the_app_can_add_it_and_a_domain_holds_several() {
     call(&engine, "save_device", device("d4", json!({"network": "nowhere"}))).await;
     let error = engine.call("start_device", json!({"id": "d4"}), Origin::App).await.unwrap_err();
     assert_eq!(error, "\"nowhere\" is not an IP address");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_built_in_client_reads_the_newest_sample() {
+    let (dir, engine) = device(domain(2)).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (index, want) in ["12.5", "ab"].into_iter().enumerate() {
+        assert_eq!(poll.read(index).await.map(|read| read.value.to_string()).as_deref(), Ok(want));
+        assert!(!poll.unlockable(&poll.points()[index]));
+    }
+    // 받은 그대로의 CDR 이다
+    assert!(poll.frames[0].1.starts_with(b"\x06\0\0\0Label\0"));
+    call(&engine, "write_point", json!({"device": "d1", "point": "Speed", "value": -3})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "-3");
+    // 발행이 멈추면 마지막 값을 지금 값처럼 보이지 않는다
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(poll.read(0).await.err(), Some(Failure::Timeout));
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert_eq!(poll.read(1).await.unwrap().value.to_string(), "ab");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publication_is_not_a_client() {
+    let domain = domain(3);
+    let (_dir, engine) = device(domain).await;
+    Reader::new(domain, "plant/speed").until(|_| true).await;
+    let frames = call(&engine, "get_frames", json!({"device": "d1"})).await["frames"].clone();
+    assert!(!frames.as_array().unwrap().is_empty());
+    assert_eq!(call(&engine, "get_clients", json!({"id": "d1"})).await["clients"], json!([]));
 }

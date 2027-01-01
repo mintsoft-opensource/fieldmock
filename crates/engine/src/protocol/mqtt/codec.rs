@@ -79,8 +79,11 @@ pub async fn read<R: AsyncRead + Unpin>(reader: &mut R, limit: usize) -> Result<
                 return Err(malformed("the packet is too large"));
             }
             let start = bytes.len();
-            bytes.resize(start + length, 0);
-            reader.read_exact(&mut bytes[start..]).await?;
+            // 적힌 길이를 믿고 미리 잡지 않는다
+            reader.take(length as u64).read_to_end(&mut bytes).await?;
+            if bytes.len() < start + length {
+                return Err(ErrorKind::UnexpectedEof.into());
+            }
             return Ok(Packet { bytes, start });
         }
     }

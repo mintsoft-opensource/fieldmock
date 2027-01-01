@@ -73,7 +73,36 @@ impl Slot {
         }
     }
 
-    fn is_flag(&self) -> bool {
+    /// 코덱의 16비트 워드를 이 자리의 단위로 나눈다
+    pub fn cells_of(&self, point: &Point, words: Vec<u16>) -> Vec<u16> {
+        let mut cells = match self.unit {
+            Unit::Byte if point.data_type.bytes() == 1 => vec![match point.byte.unwrap_or_default() {
+                ByteSlot::High => words[0] >> 8,
+                ByteSlot::Low => words[0] & 0xff,
+            }],
+            Unit::Byte => words.into_iter().flat_map(u16::to_be_bytes).map(u16::from).collect(),
+            _ => words,
+        };
+        cells.truncate(self.cells(point));
+        cells
+    }
+
+    /// `cells_of` 의 반대. 비트 하나짜리 자리는 다루지 않는다.
+    pub fn words_of(&self, point: &Point, cells: Vec<u16>) -> Vec<u16> {
+        match self.unit {
+            Unit::Byte if point.data_type.bytes() == 1 => vec![match point.byte.unwrap_or_default() {
+                ByteSlot::High => cells[0] << 8,
+                ByteSlot::Low => cells[0] & 0xff,
+            }],
+            Unit::Byte => cells
+                .chunks(2)
+                .map(|pair| u16::from_be_bytes([pair[0] as u8, pair.get(1).copied().unwrap_or(0) as u8]))
+                .collect(),
+            _ => cells,
+        }
+    }
+
+    pub fn is_flag(&self) -> bool {
         self.unit == Unit::Bit || self.bit.is_some()
     }
 }
@@ -232,15 +261,7 @@ impl Bank {
             return Ok(());
         }
         let words = encode(&self.map, point, value, &self.words_at(point, slot).unwrap_or_default())?;
-        let cells = match slot.unit {
-            Unit::Byte if point.data_type.bytes() == 1 => vec![match point.byte.unwrap_or_default() {
-                ByteSlot::High => words[0] >> 8,
-                ByteSlot::Low => words[0] & 0xff,
-            }],
-            Unit::Byte => words.into_iter().flat_map(u16::to_be_bytes).map(u16::from).collect(),
-            _ => words,
-        };
-        for (offset, cell) in (slot.offset..).zip(cells.into_iter().take(slot.cells(point))) {
+        for (offset, cell) in (slot.offset..).zip(slot.cells_of(point, words)) {
             self.cells.insert((slot.space, offset), cell);
         }
         Ok(())
@@ -249,17 +270,9 @@ impl Bank {
     /// 코덱이 다루는 16비트 워드로 본 항목의 값. 주소가 비어 있으면 `None`.
     fn words_at(&self, point: &Point, slot: Slot) -> Option<Vec<u16>> {
         let cells = self.peek(slot.space, slot.offset, slot.cells(point))?;
-        Some(match (slot.bit, slot.unit) {
-            (Some(bit), _) => vec![cells[0] >> (bit % 16) & 1],
-            (None, Unit::Byte) if point.data_type.bytes() == 1 => vec![match point.byte.unwrap_or_default() {
-                ByteSlot::High => cells[0] << 8,
-                ByteSlot::Low => cells[0] & 0xff,
-            }],
-            (None, Unit::Byte) => cells
-                .chunks(2)
-                .map(|pair| u16::from_be_bytes([pair[0] as u8, pair.get(1).copied().unwrap_or(0) as u8]))
-                .collect(),
-            _ => cells,
+        Some(match slot.bit {
+            Some(bit) => vec![cells[0] >> (bit % 16) & 1],
+            None => slot.words_of(point, cells),
         })
     }
 

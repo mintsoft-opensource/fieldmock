@@ -5,6 +5,8 @@ mod common;
 use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -106,4 +108,76 @@ async fn broken_frames_close_the_connection_and_the_next_client_is_served() {
     // 하위 요청의 인자가 모자라면 길이 오류(2)다
     let short = "a0a0a0a0 0001 2101 000a 0001 0008 0001 0001 0015";
     assert_eq!(ask(&mut connect(port).await, short).await[20..], bytes("0002 00000000 0000")[..]);
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_every_kind_of_address() {
+    let points = [
+        ("macro:500", "float64", json!(-0.0625), "-0.0625"),
+        ("param:6711", "int32", json!(-123_456), "-123456"),
+        ("param:1320.2", "int16", json!(-200), "-200"),
+        ("param:21", "uint16", json!(65535), "65535"),
+        ("param:20", "uint8", json!(200), "200"),
+        ("param:22", "uint32", json!(4_000_000_000_u32), "4000000000"),
+        ("param:23", "bool", json!(true), "true"),
+        ("diag:980.1", "int32", json!(-598_358), "-598358"),
+        ("diag:981", "int16", json!(-3), "-3"),
+        ("diag:982", "int8", json!(-3), "-3"),
+        ("pmcR:100", "uint16", json!(600), "600"),
+        ("pmcD:2204", "int32", json!(-70000), "-70000"),
+        ("pmcD:2300", "float32", json!(1.1), "1.1"),
+        ("pmcD:2310", "float64", json!(-2.5), "-2.5"),
+        ("pmcG:43.5", "bool", json!(true), "true"),
+        ("pmcG:43.4", "bool", json!(false), "false"),
+        ("pmcD:10", "string", json!("abc"), "abc"),
+        ("axis:2", "float64", json!(-0.001), "-0.001"),
+        ("axis:1.machine", "float64", json!(10), "10"),
+        ("status:run", "uint16", json!(3), "3"),
+        ("status:edit", "uint16", json!(2), "2"),
+        ("program:run", "int32", json!(1234), "1234"),
+        ("program:main", "int32", json!(1000), "1000"),
+        ("feed", "float64", json!(1500), "1500"),
+        ("spindle", "float64", json!(8000), "8000"),
+        ("alarm", "int32", json!(5), "5"),
+        ("sequence", "int32", json!(70), "70"),
+    ];
+    let mut list: Vec<Json> = points
+        .iter()
+        .map(|(at, kind, value, _)| {
+            let mut point = json!({"name": at, "at": at, "type": kind, "source": {"kind": "fixed", "value": value}});
+            if *kind == "string" {
+                point["length"] = json!(6);
+            }
+            point
+        })
+        .collect();
+    for (at, kind, value) in [("param:30", "int16", -12.3), ("pmcD:20", "uint16", 45.6)] {
+        list.push(json!({"name": at, "at": at, "type": kind, "scale": 0.1, "source": {"kind": "fixed", "value": value}}));
+    }
+    let map = json!({"id": "cnc", "name": "CNC", "family": "focas", "points": list});
+    for cnc in ["31", "16"] {
+        let device = json!({"protocol": "focas", "port": free_tcp_port(), "options": {"cnc": cnc}});
+        let (dir, engine) = running(map.clone(), device).await;
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        for (index, (at, .., want)) in points.iter().enumerate() {
+            let read = poll.read(index).await.map(|read| read.value.to_string());
+            assert_eq!(read.as_deref(), Ok(*want), "{at} {cnc}");
+            assert!(!poll.unlockable(&poll.points()[index]));
+        }
+        assert_eq!(poll.read(points.len()).await.unwrap().value.to_string(), "-12.3");
+        assert_eq!(poll.read(points.len() + 1).await.unwrap().value.to_string(), "45.6");
+        // 공개된 분석의 요청과 같은 바이트다
+        poll.read(0).await.unwrap();
+        assert_eq!(poll.frames[0].0, bytes(MACRO_500));
+        // 기기의 맵에서 빠진 번호
+        let mut less = map.clone();
+        less["points"].as_array_mut().unwrap().remove(0);
+        call(&engine, "save_map", json!({"map": less})).await;
+        assert_eq!(poll.read(0).await.err(), Some(Failure::Exception(3)));
+        poll.client.close().await;
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(1).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(1).await.is_ok());
+    }
 }

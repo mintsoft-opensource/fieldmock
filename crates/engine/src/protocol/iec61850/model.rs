@@ -61,7 +61,7 @@ pub enum Kind {
     Position,
 }
 
-fn kind(path: &[String], point: &Point) -> Kind {
+pub fn kind(path: &[String], point: &Point) -> Kind {
     let last = path.last().map(String::as_str);
     let object = path.get(2).map_or("", String::as_str);
     let double = path.len() == 4 && last == Some("stVal") && (object.starts_with("Pos") || object.starts_with("DPCSO"));
@@ -215,7 +215,7 @@ impl Kind {
         }
     }
 
-    fn encode(self, value: &Value) -> Vec<u8> {
+    pub fn encode(self, value: &Value) -> Vec<u8> {
         let whole = value.as_i128().unwrap_or(0);
         let real = value.as_f64().unwrap_or(0.0);
         match self {

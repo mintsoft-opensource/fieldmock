@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use common::{call, running, workspace};
 use fieldmock_engine::Origin;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -303,4 +305,191 @@ async fn a_tool_cannot_point_a_device_at_another_computer() {
     wrong["device"]["options"]["deviceId"] = json!("123");
     let error = engine.call("save_device", wrong, Origin::App).await.unwrap_err();
     assert!(error.contains("Device id must be 20 digits"), "{error}");
+}
+
+#[tokio::test]
+async fn the_built_in_client_is_a_platform_for_several_devices() {
+    let points = [
+        ("Online", "bool", json!(true), "true"),
+        ("Status", "bool", json!(false), "false"),
+        ("Encode", "bool", json!(true), "true"),
+        ("Record", "bool", json!(false), "false"),
+        ("DeviceName", "string", json!("정문 <1>"), "정문 <1>"),
+        ("Manufacturer", "string", json!("Tiandy"), "Tiandy"),
+        ("Model", "string", json!("TC-2808AN-HD"), "TC-2808AN-HD"),
+        ("Firmware", "string", json!("1.2"), "1.2"),
+        ("Alarm.Priority", "uint8", json!(0), "2"),
+        ("Alarm.Method", "uint8", json!(5), "5"),
+        ("Alarm.Description", "string", json!("door"), "door"),
+        ("Alarm.Longitude", "float64", json!(126.97), "126.97"),
+    ];
+    let list: Vec<Json> = points
+        .iter()
+        .map(|(at, kind, value, _)| {
+            let mut point = json!({"name": at, "at": at, "type": kind, "source": {"kind": "fixed", "value": value}});
+            if *kind == "string" {
+                point["length"] = json!(20);
+            }
+            point
+        })
+        .collect();
+    let map = json!({"id": "camera", "name": "Camera", "family": "gb28181", "points": list});
+    for sip in ["udp", "tcp"] {
+        let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = probe.local_addr().unwrap();
+        drop(probe);
+        let (dir, engine) = running(map.clone(), device(target, json!({"sip": sip}))).await;
+        let mut other = map.clone();
+        other["id"] = json!("other");
+        other["points"][6]["source"]["value"] = json!("second");
+        call(&engine, "save_map", json!({"create": true, "map": other})).await;
+        let mut second = device(target, json!({"sip": sip, "deviceId": "34020000001320000002", "password": "other"}));
+        second["options"]["target"] = json!(format!("localhost:{}", target.port()));
+        second["id"] = json!("d2");
+        second["name"] = json!("D2");
+        second["map"] = json!("other");
+        call(&engine, "save_device", json!({"create": true, "device": second})).await;
+        call(&engine, "start_device", json!({"id": "d2"})).await;
+
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        for (index, (at, .., want)) in points[..8].iter().enumerate() {
+            let read = poll.read(index).await.map(|read| read.value.to_string());
+            assert_eq!(read.as_deref(), Ok(*want), "{at} {sip}");
+            assert!(!poll.unlockable(&poll.points()[index]));
+        }
+        assert_eq!(poll.read(8).await.err(), Some(Failure::Io("no alarm has arrived yet".into())));
+        call(
+            &engine,
+            "write_point",
+            json!({"device": "d1", "point": "Alarm.Priority", "value": 2}),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for (index, (at, .., want)) in points.iter().enumerate().skip(8) {
+            assert_eq!(poll.read(index).await.unwrap().value.to_string(), *want, "{at} {sip}");
+        }
+        let mut two = Poll::open(dir.path(), "d2", None).unwrap();
+        assert_eq!(two.read(6).await.unwrap().value.to_string(), "second");
+        // 클라이언트를 모두 닫았다가 다시 열어도 기기가 다시 등록할 때까지 기다리지 않는다
+        drop((poll, two));
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        assert_eq!(poll.read(6).await.unwrap().value.to_string(), "TC-2808AN-HD");
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(6).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(6).await.is_ok(), "{sip}");
+    }
+}
+
+/// 카메라 쪽에서 보내는 메시지
+fn tell(method: &str, branch: &str, extra: &str, body: &str) -> String {
+    format!(
+        "{method} sip:{SERVER}@3402000000 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;rport;branch=z9hG4bK{branch}\r\nFrom: <sip:{DEVICE}@3402000000>;tag=1\r\nTo: <sip:{SERVER}@3402000000>\r\nCall-ID: {branch}\r\nCSeq: 1 {method}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+async fn exchange(socket: &UdpSocket, text: &str) -> String {
+    let mut buffer = vec![0; 65536];
+    socket.send(text.as_bytes()).await.unwrap();
+    let count = timeout(Duration::from_secs(3), socket.recv(&mut buffer)).await.unwrap().unwrap();
+    String::from_utf8(buffer[..count].to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn the_platform_trusts_only_the_registered_camera_and_says_when_a_query_is_ignored() {
+    let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let target = probe.local_addr().unwrap();
+    drop(probe);
+    let (dir, engine) = workspace(map()).await;
+    let mut config = device(target, json!({}));
+    for (key, value) in [("id", "d1"), ("name", "D1"), ("map", "camera")] {
+        config[key] = json!(value);
+    }
+    call(&engine, "save_device", json!({"create": true, "device": config})).await;
+    let path = dir.path().to_path_buf();
+    let reading = tokio::spawn(async move {
+        let mut poll = Poll::open(&path, "d1", None).unwrap();
+        let online = poll.read(0).await.map(|read| read.value.to_string());
+        let model = poll.read(2).await.map(|read| read.value.to_string());
+        let alarm = poll.read(1).await.map(|read| read.value.to_string());
+        (online, model, alarm)
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let camera = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    camera.connect(target).await.unwrap();
+    let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    stranger.connect(target).await.unwrap();
+    let notify = |kind: &str, rest: &str| {
+        format!(
+            "<?xml version=\"1.0\"?>\r\n<Notify>\r\n<CmdType>{kind}</CmdType>\r\n<SN>1</SN>\r\n<DeviceID>{DEVICE}</DeviceID>\r\n{rest}</Notify>\r\n"
+        )
+    };
+    let status = |reply: &str| reply[8..11].to_string();
+    // 먼저 요청을 다시 보내도 같은 값을 받아, 먼저 받은 값으로 만든 답이 통한다
+    let first = exchange(&camera, &tell("REGISTER", "r1", "", "")).await;
+    let again = exchange(&camera, &tell("REGISTER", "r2", "", "")).await;
+    assert_eq!(
+        (status(&first), header(&first, "WWW-Authenticate")),
+        ("401".into(), header(&again, "WWW-Authenticate"))
+    );
+    let nonce = header(&first, "WWW-Authenticate")
+        .split("nonce=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    // 비밀번호가 틀리면 거절한다
+    let wrong =
+        format!("Authorization: Digest nonce=\"{nonce}\", username=\"{DEVICE}\", realm=\"3402000000\", uri=\"sip:x\", response=\"00\"\r\n");
+    assert_eq!(status(&exchange(&camera, &tell("REGISTER", "r3", &wrong, "")).await), "403");
+    for kind in ["Keepalive", "Alarm"] {
+        let text = tell("MESSAGE", kind, "", &notify(kind, "<AlarmPriority>4</AlarmPriority>\r\n"));
+        assert_eq!(status(&exchange(&stranger, &text).await), "403", "{kind}");
+    }
+    let hash = |text: String| {
+        let output = std::process::Command::new("python3")
+            .args([
+                "-c",
+                "import hashlib,sys;print(hashlib.md5(sys.argv[1].encode()).hexdigest(),end='')",
+                &text,
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let secret = hash(format!("{DEVICE}:3402000000:12345678"));
+    let response = hash(format!("{secret}:{nonce}:{}", hash("REGISTER:sip:x".into())));
+    let right = format!(
+        "Authorization: Digest nonce=\"{nonce}\", username=\"{DEVICE}\", realm=\"3402000000\", uri=\"sip:x\", response=\"{response}\"\r\n"
+    );
+    assert_eq!(status(&exchange(&camera, &tell("REGISTER", "r4", &right, "")).await), "200");
+
+    // DeviceStatus 는 받았다고만 하고, DeviceInfo 에는 답한다
+    let mut buffer = vec![0; 65536];
+    loop {
+        let count = timeout(Duration::from_secs(8), camera.recv(&mut buffer)).await.unwrap().unwrap();
+        let text = String::from_utf8(buffer[..count].to_vec()).unwrap();
+        if !text.starts_with("MESSAGE") {
+            continue;
+        }
+        camera.send(answer(&text, "200 OK", "").as_bytes()).await.unwrap();
+        if text.contains("DeviceInfo") {
+            let sn = text.split("<SN>").nth(1).unwrap().split('<').next().unwrap();
+            let body = format!(
+                "<?xml version=\"1.0\"?>\r\n<Response>\r\n<CmdType>DeviceInfo</CmdType>\r\n<SN>{sn}</SN>\r\n<DeviceID>{DEVICE}</DeviceID>\r\n<Model>IPC-1</Model>\r\n</Response>\r\n"
+            );
+            camera.send(tell("MESSAGE", "info", "", &body).as_bytes()).await.unwrap();
+            break;
+        }
+    }
+    let (online, model, alarm) = reading.await.unwrap();
+    assert_eq!(
+        online.err(),
+        Some(Failure::Io("the device accepted the query but sent no answer".into()))
+    );
+    assert_eq!(model.as_deref(), Ok("IPC-1"));
+    assert_eq!(alarm.err(), Some(Failure::Io("no alarm has arrived yet".into())));
 }

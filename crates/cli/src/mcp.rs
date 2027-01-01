@@ -84,6 +84,17 @@ async fn answer(session: &Session, message: Json) -> Option<Json> {
     })
 }
 
+/// 목록에 있는 도구만 부른다. 삭제처럼 앱에서만 되는 일은 여기에 없다.
+pub async fn run(session: &Session, name: &str, arguments: Json) -> Result<Json, String> {
+    if !arguments.is_object() {
+        return Err("the arguments must be a JSON object".into());
+    }
+    if !tools().iter().any(|tool| tool["name"] == name) {
+        return Err(format!("unknown tool {name}"));
+    }
+    call(session, name, arguments).await
+}
+
 async fn call(session: &Session, name: &str, mut arguments: Json) -> Result<Json, String> {
     match name {
         "list_maps" => {
@@ -152,7 +163,7 @@ async fn call(session: &Session, name: &str, mut arguments: Json) -> Result<Json
     }
 }
 
-fn tools() -> Vec<Json> {
+pub fn tools() -> Vec<Json> {
     let id = |what: &str| json!({"type": "object", "properties": {"id": {"type": "string", "description": what}}, "required": ["id"]});
     let none = json!({"type": "object", "properties": {}});
     let names = json!({"type": "array", "items": {"type": "string"}, "description": "Point names. Leave out for all points that fit"});

@@ -126,7 +126,7 @@ impl Message {
 }
 
 /// `WWW-Authenticate` 의 값 하나. 큰따옴표 안의 쉼표는 나누지 않는다.
-fn parameter(header: &str, name: &str) -> Option<String> {
+pub fn parameter(header: &str, name: &str) -> Option<String> {
     let mut quoted = false;
     header
         .split(|c| {
@@ -175,6 +175,25 @@ pub fn authorize(challenge: &str, user: &str, password: &str, method: &str, uri:
     Ok(value)
 }
 
+/// 받은 `Authorization` 이 이 비밀번호로 만든 것인가
+pub fn verify(given: &str, user: &str, password: &str, method: &str) -> bool {
+    let Some(rest) = given
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("Digest "))
+        .and(given.get(7..))
+    else {
+        return false;
+    };
+    let get = |name: &str| parameter(rest, name).unwrap_or_default();
+    let secret = md5::hex(&format!("{user}:{}:{password}", get("realm")));
+    let request = md5::hex(&format!("{method}:{}", get("uri")));
+    let middle = match get("qop") {
+        qop if qop.is_empty() => get("nonce"),
+        qop => format!("{}:{}:{}:{qop}", get("nonce"), get("nc"), get("cnonce")),
+    };
+    get("username") == user && get("response").eq_ignore_ascii_case(&md5::hex(&format!("{secret}:{middle}:{request}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +205,10 @@ mod tests {
         let value = authorize(challenge, "Mufasa", "Circle Of Life", "GET", "/dir/index.html", "0a4f113b").unwrap();
         assert!(value.contains("response=\"6629fae49393a05397450978507c4ef1\""), "{value}");
         assert!(value.contains("opaque=\"5ccc069c403ebaf9f0171e9517f40e41\""));
+        assert!(verify(&value, "Mufasa", "Circle Of Life", "GET"));
+        assert!(!verify(&value, "Mufasa", "circle of life", "GET"));
+        let plain = authorize("Digest realm=\"r\", nonce=\"n\"", "u", "p", "REGISTER", "sip:x", "c").unwrap();
+        assert!(verify(&plain, "u", "p", "REGISTER") && !verify(&plain, "v", "p", "REGISTER"));
     }
 
     #[test]

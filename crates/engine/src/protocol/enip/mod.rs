@@ -13,6 +13,7 @@ use super::{Context, Endpoint, Meta, Protocol, Record, Running, Starting, Suppor
 use crate::bank::{Bank, Slot};
 
 mod cip;
+pub(crate) mod client;
 mod tags;
 mod wire;
 
@@ -117,6 +118,7 @@ impl Server {
             device: self.ctx.only(|device, _| device.id.clone()),
             request,
             response: Some(response),
+            unasked: summary.contains("RegisterSession"),
             summary,
             exception: (status != 0 && status != 6).then_some(status),
             ..Record::default()

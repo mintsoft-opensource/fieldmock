@@ -5,6 +5,7 @@ use fieldmock_core::{DataType, Point};
 use crate::bank::Slot;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, transport};
 
+pub(crate) mod client;
 mod service;
 mod tags;
 

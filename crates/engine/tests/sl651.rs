@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use common::{bytes, call, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -220,4 +222,34 @@ async fn bad_settings_are_refused() {
             .await;
         assert!(saved.is_err(), "{options}");
     }
+}
+
+#[tokio::test]
+async fn the_built_in_client_keeps_the_station_on_line_and_reads() {
+    let target = format!("127.0.0.1:{}", common::free_tcp_port());
+    let options = json!({"target": target, "station": "0012345678", "password": "1234", "keepAliveSec": 1});
+    let (dir, engine) = running(map(), json!({"protocol": "sl651", "options": options})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (index, want) in ["12", "0.127", "0.5"].into_iter().enumerate() {
+        let read = poll.read(index).await.map(|read| read.value.to_string());
+        assert_eq!(read.as_deref(), Ok(want));
+        assert!(!poll.unlockable(&poll.points()[index]));
+    }
+    call(&engine, "write_point", json!({"device": "d1", "point": "level", "value": -1.25})).await;
+    // 쉬는 동안에도 보고를 확인해 접속이 끊기지 않는다
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(poll.read(1).await.unwrap().value.to_string(), "-1.25");
+    let text = call(&engine, "get_frames", json!({})).await.to_string();
+    assert!(text.contains("timed report confirmed") && !text.contains("repeated"), "{text}");
+    let clients = call(&engine, "get_clients", json!({"id": "d1"})).await;
+    assert_eq!(clients["clients"][0]["requests"].as_u64(), Some(4), "{clients}");
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    let failure = poll.read(0).await.err();
+    assert_eq!(failure, Some(Failure::Io(format!("no device has connected to {target} yet"))));
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
+    // 다음 보고까지 5분이 남아도 새 클라이언트가 바로 읽는다
+    drop(poll);
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    assert!(poll.read(0).await.is_ok());
 }

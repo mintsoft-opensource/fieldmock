@@ -5,6 +5,8 @@ mod common;
 use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -182,4 +184,49 @@ async fn two_meters_share_a_port_and_the_same_address_is_refused() {
     stream.write_all(&request).await.unwrap();
     let reply = read_frame(&mut stream).await;
     assert_eq!(reply[3..12], bytes("C3 05 02 00 00 00 00 00 00"));
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes_both_ways_round() {
+    let map = json!({"id": "meter", "name": "Meter", "family": "dlt698", "points": [
+        {"name": "address", "at": "40010200", "type": "string", "length": 12, "access": "r", "source": {"kind": "fixed", "value": "201605190907"}},
+        {"name": "voltage", "at": "20000201", "type": "uint16", "scale": 0.1, "source": {"kind": "fixed", "value": 230.1}},
+        {"name": "power", "at": "20040201", "type": "int32", "source": {"kind": "fixed", "value": -1500}},
+        {"name": "ratio", "at": "F0010200", "type": "float32", "source": {"kind": "fixed", "value": 1.5}},
+        {"name": "clock", "at": "40000200", "type": "string", "length": 20, "source": {"kind": "fixed", "value": "2016-01-20 16:27:11"}},
+        {"name": "on", "at": "F0020200", "type": "bool"}
+    ]});
+    let target = format!("127.0.0.1:{}", free_tcp_port());
+    for device in [
+        json!({"protocol": "dlt698", "port": free_tcp_port(), "options": {"address": "201605190907"}}),
+        json!({"protocol": "dlt698", "port": free_tcp_port(), "options": {"address": "201605190907", "login": true, "heartbeatSec": 5}}),
+        json!({"protocol": "dlt698", "options": {"transport": "client", "target": target, "address": "201605190907", "heartbeatSec": 5}}),
+    ] {
+        let (dir, engine) = running(map.clone(), device.clone()).await;
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        for (index, want) in ["201605190907", "230.1", "-1500", "1.5", "2016-01-20 16:27:11", "false"]
+            .into_iter()
+            .enumerate()
+        {
+            let read = poll.read(index).await.map(|read| read.value.to_string());
+            assert_eq!(read.as_deref(), Ok(want), "{device}");
+        }
+        for (index, value) in [(1, "12.3"), (2, "70000"), (3, "-0.25"), (4, "2026-12-31 23:59:58"), (5, "true")] {
+            let raw = poll.encode(index, value).unwrap();
+            poll.write(index, raw).await.unwrap();
+            assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{device}");
+        }
+        let own = poll.encode(0, "201605190907").unwrap();
+        assert_eq!(poll.write(0, own).await.err(), Some(Failure::Exception(3)));
+        // 로그인과 심박은 요청에 넣지 않는다. 읽기 11번과 쓰기 6번이다
+        let clients = call(&engine, "get_clients", json!({"id": "d1"})).await;
+        assert_eq!(clients["clients"][0]["requests"].as_u64(), Some(17), "{clients}");
+        // 같은 접속을 둘째 클라이언트가 나눠 쓴다
+        let mut second = Poll::open(dir.path(), "d1", None).unwrap();
+        assert_eq!(second.read(2).await.unwrap().value.to_string(), "70000");
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(2).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(2).await.is_ok(), "{device}");
+    }
 }

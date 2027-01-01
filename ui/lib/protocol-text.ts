@@ -1,11 +1,11 @@
-import type { Language } from './preferences';
+import { type Language, lookup } from './i18n';
 
 /** 엔진은 영어로 설명한다. 여기 없는 글은 영어 그대로 보여 준다. */
-const TERMS: Record<string, string> = {
+export const TERMS: Record<string, string> = {
   'Unit id': '유닛 ID',
   Station: '국번',
   'Serial port': '직렬 포트',
-  'COM3 or /dev/ttyUSB0. Leave empty to listen on TCP instead': '예: COM3, /dev/ttyUSB0',
+  'COM3 or /dev/ttyUSB0 (Raspberry Pi: /dev/serial0). Leave empty to listen on TCP instead': '예: COM3, /dev/ttyUSB0. 라즈베리 파이는 /dev/serial0',
   'Baud rate': '통신 속도',
   'Data bits': '데이터 비트',
   Parity: '패리티',
@@ -24,6 +24,8 @@ const TERMS: Record<string, string> = {
   'Up to 12 decimal digits': '숫자 12자리까지',
   'Up to 14 decimal digits': '숫자 14자리까지',
   'Leading FE bytes': '앞에 붙일 FE 개수',
+  '8 hex digits: level, then password. The client in this app sends it when it writes; the server accepts any. Stored as plain text in workspace.yaml':
+    '16진수 8자리: 등급, 비밀번호 순서. 이 앱의 클라이언트가 값을 쓸 때 보내고, 서버는 아무 값이나 받습니다. workspace.yaml 에 그대로 저장됩니다',
   'Wake-up bytes sent before every reply': '응답마다 먼저 보내는 깨우기 바이트',
   'Meter type': '계량기 종류',
   '10-13 water, 20 heat, 21 cooling, 30 gas, 40 other': '10~13 수도, 20 열량, 21 냉열량, 30 가스, 40 기타',
@@ -135,7 +137,7 @@ const TERMS: Record<string, string> = {
 };
 
 /** 프로토콜 ID 마다의 지원 범위 */
-const NOTES: Record<string, string> = {
+export const NOTES: Record<string, string> = {
   'modbus-tcp': '기능 코드 1~6, 15, 16',
   'modbus-rtu': '기능 코드 1~6, 15, 16. 직렬 포트나 TCP(RTU over TCP)로 씁니다. 유닛 0 은 방송이라 응답하지 않습니다',
   'modbus-ascii': '기능 코드 1~6, 15, 16. 직렬 포트나 TCP 로 씁니다. 유닛 0 은 방송이라 응답하지 않습니다',
@@ -174,7 +176,7 @@ const NOTES: Record<string, string> = {
 };
 
 /** 주소 체계(family)마다 주소를 적는 방법 */
-const ADDRESSES: Record<string, string> = {
+export const ADDRESSES: Record<string, string> = {
   s7: 'DB<번호>.DBX<바이트>.<비트>, DB<번호>.DBB·DBW·DBD<바이트>, M·I·Q<바이트>.<비트>, MB·MW·MD<바이트>. 크기는 타입으로 정해집니다',
   ads: '심벌 이름 또는 <인덱스 그룹>:<인덱스 오프셋> (16진수)',
   mc: 'D, W, R, ZR, M, X, Y, B, L, SM, SD 와 번호. X, Y, B, W 의 번호는 16진수입니다. 워드의 비트는 .0~.F',
@@ -203,10 +205,10 @@ const ADDRESSES: Record<string, string> = {
   focas: 'macro:<번호>, param:<번호>[.<축>], diag:<번호>[.<축>], pmc<문자>:<바이트>[.<비트>], axis:<번호>, status:<항목>, program:run, feed, spindle, alarm',
   gb28181: 'Online, Status, Encode, Record 는 참·거짓. Alarm.Priority 는 0 없음, 1~4. 그 밖에 DeviceName, Manufacturer, Model, Firmware',
 };
-export const addressHelp = (protocol: { family: string; address: string }, language: Language) => (language === 'ko' ? (ADDRESSES[protocol.family] ?? protocol.address) : protocol.address);
+export const addressHelp = (protocol: { family: string; address: string }, language: Language) => (language === 'ko' ? ADDRESSES[protocol.family] : lookup(`address:${protocol.family}`, language)) ?? protocol.address;
 
-export const term = (text: string, language: Language) => (language === 'ko' ? (TERMS[text] ?? text) : text);
-export const protocolNote = (protocol: { id: string; note: string }, language: Language) => (language === 'ko' ? (NOTES[protocol.id] ?? protocol.note) : protocol.note);
+export const term = (text: string, language: Language) => (language === 'ko' ? TERMS[text] : lookup(text, language)) ?? text;
+export const protocolNote = (protocol: { id: string; note: string }, language: Language) => (language === 'ko' ? NOTES[protocol.id] : lookup(`note:${protocol.id}`, language)) ?? protocol.note;
 
 /** 화면에서 묶어 보여 주는 분류. 여기 없는 프로토콜은 마지막 묶음에 들어간다. */
 export const GROUPS = [

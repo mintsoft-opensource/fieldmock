@@ -12,6 +12,8 @@ use super::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support,
 use crate::bank::{Bank, Slot};
 use crate::workspace::DeviceConfig;
 
+pub(crate) mod client;
+
 /// 데이터 영역의 최대 길이(읽기 응답 0x64)
 const MAX_DATA: usize = 100;
 const METERING: [u8; 2] = [0x1f, 0x90];
@@ -106,9 +108,20 @@ fn field(at: &str) -> Option<usize> {
 }
 
 /// 계량기 종류 코드. 16진수로 읽는다.
-fn kind(device: &DeviceConfig) -> u8 {
+pub(crate) fn kind(device: &DeviceConfig) -> u8 {
     let code = device.number("meterType").unwrap_or(10.0) as u8;
     ((code / 10) << 4) | (code % 10)
+}
+
+impl Shape {
+    fn size(self) -> usize {
+        match self {
+            Shape::Amount(_) => 5,
+            Shape::Bcd(size) => size,
+            Shape::Time => 7,
+            Shape::Status => 2,
+        }
+    }
 }
 
 fn layout(kind: u8) -> &'static [Shape] {
@@ -295,7 +308,13 @@ fn status(bank: &Bank, kind: u8) -> Vec<u8> {
 
 /// 항목에 적은 단위의 코드. 모르는 단위면 `default`.
 fn unit_of(point: &Point, default: u8) -> u8 {
-    match point.unit.trim() {
+    code_of(&point.unit).unwrap_or(default)
+}
+
+const UNITS: [&str; 14] = ["Wh", "kWh", "MWh", "J", "kJ", "MJ", "GJ", "W", "kW", "MW", "L", "m3", "L/h", "m3/h"];
+
+fn code_of(unit: &str) -> Option<u8> {
+    Some(match unit.trim() {
         "Wh" => 0x02,
         "kWh" => KWH,
         "MWh" => 0x08,
@@ -310,8 +329,8 @@ fn unit_of(point: &Point, default: u8) -> u8 {
         "m3" | "m³" => M3,
         "L/h" => 0x32,
         "m3/h" | "m³/h" => M3_PER_HOUR,
-        _ => default,
-    }
+        _ => return None,
+    })
 }
 
 /// 지금 시각(UTC)을 `YYYYMMDDhhmmss` 로
@@ -364,17 +383,7 @@ mod tests {
 
     #[test]
     fn metering_data_has_the_standard_length() {
-        let size = |layout: &[Shape]| -> usize {
-            layout
-                .iter()
-                .map(|shape| match shape {
-                    Shape::Amount(_) => 5,
-                    Shape::Bcd(size) => *size,
-                    Shape::Time => 7,
-                    Shape::Status => 2,
-                })
-                .sum()
-        };
+        let size = |layout: &[Shape]| layout.iter().map(|shape| shape.size()).sum::<usize>();
         // 표: 수도·가스 L=16H, 열량계 L=2EH (DI 2 와 SER 1 을 포함)
         assert_eq!((size(FLOW_METER) + 3, size(HEAT_METER) + 3), (0x16, 0x2e));
     }

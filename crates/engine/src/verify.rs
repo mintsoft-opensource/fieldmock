@@ -224,7 +224,7 @@ impl Engine {
                             row.status = Status::Exception;
                         }
                     }
-                    Err(Failure::Unmapped) => {
+                    Err(Failure::Unmapped | Failure::WrongType | Failure::Status(_)) => {
                         row.detail.get_or_insert("unmapped".into());
                         if real.is_some() {
                             row.status = Status::Exception;
@@ -380,7 +380,7 @@ fn parse(text: &str) -> Result<Vec<Reading>, String> {
 }
 
 /// 모든 주소로 연 포트(0.0.0.0)는 루프백으로 접속한다.
-fn reachable(address: SocketAddr) -> SocketAddr {
+pub(crate) fn reachable(address: SocketAddr) -> SocketAddr {
     let ip = match address.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),

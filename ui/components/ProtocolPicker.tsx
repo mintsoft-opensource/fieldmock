@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import { useId, useMemo, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
+import { composing } from '@/lib/keys';
 import { usePreferences } from '@/lib/preferences';
 import { ALIASES, groupOf, GROUPS, protocolNote } from '@/lib/protocol-text';
 import { type Protocol, useProtocols } from '@/lib/protocols';
@@ -25,7 +26,7 @@ export function ProtocolPicker({ value, onChange, autoFocus }: { value: string; 
 
   const move = (event: React.KeyboardEvent) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (!step || event.nativeEvent.isComposing || !rows.length) return;
+    if (!step || composing(event) || !rows.length) return;
     event.preventDefault();
     const at = rows.findIndex((protocol) => protocol.id === value);
     const next = rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + step))]!;
@@ -34,8 +35,8 @@ export function ProtocolPicker({ value, onChange, autoFocus }: { value: string; 
   };
 
   return (
-    <div className="grid h-72 grid-cols-[250px_minmax(0,1fr)] border">
-      <div className="flex min-h-0 flex-col border-r">
+    <div className="grid h-72 grid-cols-[250px_minmax(0,1fr)] overflow-hidden rounded-lg border">
+      <div className="flex min-h-0 flex-col border-e bg-card">
         <div className="border-b p-2">
           <Input
             autoFocus={autoFocus}
@@ -53,7 +54,7 @@ export function ProtocolPicker({ value, onChange, autoFocus }: { value: string; 
         <ul ref={list} id={id} role="listbox" aria-label={t('프로토콜', 'Protocols')} className="min-h-0 flex-1 overflow-y-auto pb-1">
           {groups.map((group) => (
             <li key={group.id} role="presentation">
-              <p className="px-2 pt-2 pb-0.5 text-xs text-muted-foreground">{language === 'ko' ? group.ko : group.en}</p>
+              <p className="caption px-3 pt-2.5 pb-1 font-medium">{t(group.ko, group.en)}</p>
               <ul role="presentation">
                 {group.items.map((protocol) => (
                   <li
@@ -62,7 +63,7 @@ export function ProtocolPicker({ value, onChange, autoFocus }: { value: string; 
                     data-id={protocol.id}
                     role="option"
                     aria-selected={protocol.id === value}
-                    className={cn('flex h-7 cursor-default items-center gap-2 px-2 text-[13px] hover:bg-muted', protocol.id === value && 'picked', !protocol.ready && 'text-muted-foreground')}
+                    className={cn('flex h-7 cursor-default items-center gap-2 px-3 text-[13px]', protocol.id === value ? 'picked font-semibold' : 'hover:bg-foreground/5', !protocol.ready && 'text-muted-foreground')}
                     onClick={() => onChange(protocol)}
                   >
                     <span className="min-w-0 flex-1 truncate">{protocol.name}</span>
@@ -75,7 +76,7 @@ export function ProtocolPicker({ value, onChange, autoFocus }: { value: string; 
           {!rows.length && <li className="p-3 text-[13px] text-muted-foreground">{protocols.length ? t('찾는 프로토콜이 없습니다', 'Nothing found') : t('불러오는 중', 'Loading')}</li>}
         </ul>
       </div>
-      <div className="overflow-y-auto p-3 text-[13px] leading-5" aria-live="polite">{current && <ProtocolDetails protocol={current} />}</div>
+      <div className="overflow-y-auto p-4 text-[13px] leading-5" aria-live="polite">{current && <ProtocolDetails protocol={current} />}</div>
     </div>
   );
 }
@@ -88,11 +89,11 @@ export function ProtocolDetails({ protocol }: { protocol: Protocol }) {
       <p className="text-sm font-semibold">{protocol.name}</p>
       <p>{protocolNote(protocol, language)}</p>
       {protocol.ready && (
-        <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-x-2 gap-y-1">
+        <dl className="mt-1 grid grid-cols-[minmax(0,96px)_minmax(0,3fr)] gap-x-3 gap-y-1.5 border-t pt-3">
           <dt className="text-muted-foreground">{t('지원 범위', 'Support')}</dt>
           <dd>{protocol.support === 'full' ? t('수집에 필요한 기능 지원', 'Everything a collector needs') : t('일부 지원', 'Partial')}</dd>
           <dt className="text-muted-foreground">{t('주소 예', 'Addresses')}</dt>
-          <dd className="font-mono break-words">{protocol.examples.join('  ')}</dd>
+          <dd className="font-mono text-xs leading-5 break-words">{protocol.examples.join('  ')}</dd>
           <dt className="text-muted-foreground">{t('비교 방법', 'Comparison')}</dt>
           <dd>{protocol.verify === 'wire' ? t('앱이 실제로 요청을 보내 읽습니다', 'The app reads the device over the network') : t('두 맵의 설정을 비교합니다 (통신하지 않음)', 'The two maps are compared, without communicating')}</dd>
           {same.length > 0 && (

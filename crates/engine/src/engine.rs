@@ -14,7 +14,8 @@ use tokio::task::JoinHandle;
 
 use crate::bank::Bank;
 use crate::frames::FrameLog;
-use crate::protocol::{self, Context, Key, Running, check};
+use crate::protocol::transport::connections;
+use crate::protocol::{self, Context, Endpoint, Key, Running, check};
 use crate::workspace::{DeviceConfig, Entry, Files, Stamp};
 
 const TICK: Duration = Duration::from_millis(250);
@@ -370,6 +371,8 @@ impl Engine {
     pub async fn call(&self, method: &str, value: Json, origin: Origin) -> Result<Json, String> {
         match method {
             "snapshot" => Ok(self.snapshot()),
+            "sample_maps" => Ok(json!({"maps": crate::sample::maps()?})),
+            "list_serial_ports" => Ok(json!({"ports": crate::serial::list()})),
             "protocols" => Ok(json!({"protocols": protocol::list()})),
             "get_map" => self.get_map(&params::<ById>(value)?.id),
             "check_map" => self.check_map(value),
@@ -395,12 +398,24 @@ impl Engine {
                 let Frames { after, limit, device } = params(value)?;
                 Ok(json!({"frames": self.shared.state().frames.after(after, limit.unwrap_or(100).min(1000), device.as_deref())}))
             }
+            "get_clients" => self.clients(&params::<ById>(value)?.id),
             "clear_frames" => {
                 self.shared.state().frames.clear();
                 Ok(Json::Null)
             }
             _ => Err(format!("unknown method {method}")),
         }
+    }
+
+    /// 기기에 접속했거나 요청을 보낸 상대
+    fn clients(&self, id: &str) -> Result<Json, String> {
+        let state = self.shared.state();
+        let endpoint = protocol::seat(state.device(id)?)?.key.endpoint;
+        let open = match endpoint {
+            Endpoint::Tcp(address) => Some(connections(address)),
+            _ => None,
+        };
+        Ok(json!({"clients": state.frames.clients(&endpoint.to_string(), id, open)}))
     }
 
     fn snapshot(&self) -> Json {

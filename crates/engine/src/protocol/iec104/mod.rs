@@ -12,6 +12,7 @@ use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting
 use crate::workspace::DeviceConfig;
 
 mod asdu;
+pub(crate) mod client;
 mod link;
 
 pub(super) use asdu::{physical, raw, widen};
@@ -37,7 +38,7 @@ impl Protocol for Iec104 {
             .field(Field::number("t3", "t3: idle time before a test frame (s)", 20.0, 1.0, 172800.0))
             .address(
                 "<type>:<information object address>, type M_SP_NA_1, M_SP_TB_1, M_DP_NA_1, M_DP_TB_1, M_ME_NA_1, M_ME_TD_1, M_ME_NB_1, M_ME_TE_1, M_ME_NC_1, M_ME_TF_1, C_SC_NA_1, C_DC_NA_1, C_SE_NA_1, C_SE_NB_1 or C_SE_NC_1",
-                &["M_SP_NA_1:100", "M_ME_NC_1:1001", "C_SC_NA_1:5000", "C_SE_NC_1:6000"],
+                &["M_ME_NC_1:1001", "M_SP_NA_1:100", "C_SC_NA_1:5000", "C_SE_NC_1:6000"],
             )
             .note("STARTDT, STOPDT, TESTFR, I and S frames with k and w windows and t1, t2 and t3, station interrogation, read command, clock synchronisation (confirmed, the clock is not changed), spontaneous changes while data transfer is started, single, double and set-point commands (direct execute). A monitored point with the same object address as a command follows it. Values are sent before scale and offset; time tags are UTC. No select-before-operate, no interrogation groups, no counters, no file transfer, no redundancy groups, no TLS")
             .ready()
@@ -96,8 +97,9 @@ struct Session {
 }
 
 impl Session {
-    fn log(&self, request: &[u8], response: Option<&[u8]>, exception: Option<u8>, problem: Option<&'static str>) {
+    fn log(&self, request: &[u8], response: Option<&[u8]>, exception: Option<u8>, problem: Option<&'static str>, unasked: bool) {
         self.ctx.log(Record {
+            unasked,
             peer: self.peer.clone(),
             device: Some(self.device.clone()),
             request,
@@ -115,15 +117,18 @@ impl Session {
         let input = match self.link.accept(frame.get(2..).unwrap_or_default(), now) {
             Ok(input) => input,
             Err(broken) => {
-                self.log(frame, None, None, Some("malformed"));
+                self.log(frame, None, None, Some("malformed"), false);
                 return Err(broken);
             }
         };
         let gone = Broken("the device has stopped");
-        let (mut refused, mut problem) = (None, None);
+        let (mut refused, mut problem, mut control) = (None, None, false);
         match input {
-            Input::Control => {}
-            Input::Started => self.ctx.only(|_, bank| self.watch.reset(bank)).ok_or(gone)?,
+            Input::Control => control = true,
+            Input::Started => {
+                control = true;
+                self.ctx.only(|_, bank| self.watch.reset(bank)).ok_or(gone)?;
+            }
             Input::Asdu(asdu) => {
                 let watch = &mut self.watch;
                 let answer = self
@@ -138,7 +143,13 @@ impl Session {
             }
         }
         let reply = std::mem::take(&mut self.link.out).concat();
-        self.log(frame, Some(reply.as_slice()).filter(|reply| !reply.is_empty()), refused, problem);
+        self.log(
+            frame,
+            Some(reply.as_slice()).filter(|reply| !reply.is_empty()),
+            refused,
+            problem,
+            control,
+        );
         if self.link.backlog() > MAX_BACKLOG {
             return Err(Broken("too many unacknowledged replies"));
         }
@@ -161,7 +172,7 @@ impl Session {
         }
         let sent = std::mem::take(&mut self.link.out);
         for frame in &sent {
-            self.log(frame, None, None, None);
+            self.log(frame, None, None, None, true);
         }
         Ok(sent.concat())
     }
@@ -198,7 +209,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
                         Ok(Some(size)) => size,
                         Ok(None) => break,
                         Err(broken) => {
-                            session.log(&buffer, None, None, Some("malformed"));
+                            session.log(&buffer, None, None, Some("malformed"), false);
                             return Err(closed(broken));
                         }
                     };

@@ -1,16 +1,37 @@
+mod acp;
+mod ai;
+mod attach;
+mod chat;
+mod clis;
+mod family;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fieldmock_engine::{Origin, Session, app_workspace, remember_app_workspace, sample};
 use serde::Serialize;
 use serde_json::Value as Json;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock, mpsc, watch};
 
 #[derive(Default)]
 struct App {
     session: RwLock<Option<Arc<Session>>>,
+    /// AI 는 한 번에 하나만 일한다. ACP 대화는 다음 말까지 켜 둔다.
+    ai: Mutex<Option<acp::Agent>>,
+    ai_answers: std::sync::Mutex<Option<mpsc::UnboundedSender<acp::Answer>>>,
+    /// 멈추라고 할 때마다 오르는 수. 일이 시작된 뒤에 오른 것은 언제 보아도 놓치지 않는다
+    ai_stop: watch::Sender<u64>,
+    chats: chat::Chats,
+}
+
+impl App {
+    async fn folder(&self) -> Option<PathBuf> {
+        let session = self.session.read().await;
+        session.as_ref()?.root().map(Path::to_path_buf)
+    }
 }
 
 #[derive(Serialize)]
@@ -29,14 +50,8 @@ async fn call(app: State<'_, App>, method: String, params: Json) -> Result<Json,
 
 #[tauri::command]
 async fn app_info(app: State<'_, App>) -> Result<Info, String> {
-    let workspace = app
-        .session
-        .read()
-        .await
-        .as_ref()
-        .and_then(|session| session.root().map(Path::to_path_buf));
     Ok(Info {
-        workspace,
+        workspace: app.folder().await,
         executable: executable(),
         version: env!("CARGO_PKG_VERSION"),
     })
@@ -62,6 +77,88 @@ async fn choose_workspace(handle: AppHandle, app: State<'_, App>) -> Result<Opti
     };
     let folder = folder.into_path().map_err(|error| error.to_string())?;
     open(&app, &folder).await.map(Some)
+}
+
+/// 기기의 포트로 접속한다. 맵의 항목이 보낼 수 있는 명령이다.
+#[tauri::command]
+async fn chat_open(app: State<'_, App>, device: String, port: Option<String>) -> Result<chat::Opened, String> {
+    let folder = app.folder().await.ok_or("no folder is open")?;
+    app.chats.open(&folder, &device, port.as_deref()).await
+}
+
+#[tauri::command]
+async fn chat_commands(app: State<'_, App>, id: u32) -> Result<Vec<chat::Command>, String> {
+    let folder = app.folder().await.ok_or("no folder is open")?;
+    app.chats.commands(&folder, id).await
+}
+
+#[tauri::command]
+async fn chat_send(app: State<'_, App>, id: u32, point: String, value: Option<String>) -> Result<chat::Reply, String> {
+    let folder = app.folder().await.ok_or("no folder is open")?;
+    app.chats.send(&folder, id, &point, value.as_deref()).await
+}
+
+#[tauri::command]
+async fn chat_close(app: State<'_, App>, id: u32) -> Result<(), String> {
+    app.chats.close(id);
+    Ok(())
+}
+
+/// 셸에 PATH 를 물어 시간이 걸릴 수 있어 화면을 막지 않는 곳에서 찾는다
+#[tauri::command]
+async fn ai_clis() -> Result<Vec<clis::Cli>, String> {
+    let home = fieldmock_engine::home()?;
+    tauri::async_runtime::spawn_blocking(move || clis::list(&home))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn ai_cli_save(cli: clis::Custom) -> Result<(), String> {
+    clis::save(&fieldmock_engine::home()?, cli)
+}
+
+#[tauri::command]
+async fn ai_cli_remove(name: String) -> Result<(), String> {
+    clis::remove(&fieldmock_engine::home()?, &name)
+}
+
+#[tauri::command]
+async fn ai_send(app: State<'_, App>, request: ai::Request, events: Channel<ai::Event>) -> Result<(), String> {
+    let folder = app.folder().await.ok_or("no folder is open")?;
+    let mut agent = app.ai.try_lock().map_err(|_| "the AI is still working")?;
+    let (send, mut answers) = mpsc::unbounded_channel();
+    *app.ai_answers.lock().unwrap() = Some(send);
+    let mut stop = app.ai_stop.subscribe();
+    ai::run(request, &executable(), &folder, &mut stop, &events, &mut agent, &mut answers).await
+}
+
+#[tauri::command]
+async fn ai_answer(app: State<'_, App>, answer: acp::Answer) -> Result<(), String> {
+    if let Some(answers) = app.ai_answers.lock().unwrap().as_ref() {
+        let _ = answers.send(answer);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn ai_stop(app: State<'_, App>) -> Result<(), String> {
+    app.ai_stop.send_modify(|count| *count += 1);
+    Ok(())
+}
+
+/// AI 에게 보여 줄 규격서를 고른다. 취소하면 빈 목록이다.
+#[tauri::command]
+async fn choose_files(handle: AppHandle) -> Result<Vec<PathBuf>, String> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    handle.dialog().file().pick_files(move |files| {
+        let _ = send.send(files);
+    });
+    let files = receive.await.ok().flatten().unwrap_or_default();
+    files
+        .into_iter()
+        .map(|file| file.into_path().map_err(|error| error.to_string()))
+        .collect()
 }
 
 /// 문서 폴더에 예시 작업 폴더를 만들어 열고 기기를 실행한다. 이미 있으면 그대로 연다.
@@ -100,7 +197,23 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![call, app_info, choose_workspace, open_sample])
+        .invoke_handler(tauri::generate_handler![
+            call,
+            app_info,
+            choose_workspace,
+            choose_files,
+            open_sample,
+            chat_open,
+            chat_commands,
+            chat_send,
+            chat_close,
+            ai_clis,
+            ai_cli_save,
+            ai_cli_remove,
+            ai_send,
+            ai_answer,
+            ai_stop
+        ])
         .setup(|app| {
             if let Some(folder) = app_workspace() {
                 let state = app.state::<App>();
@@ -116,6 +229,8 @@ pub fn run() {
             if let RunEvent::Exit = event {
                 let state = app.state::<App>();
                 tauri::async_runtime::block_on(async {
+                    state.ai_stop.send_modify(|count| *count += 1);
+                    family::end_all();
                     if let Some(session) = state.session.write().await.take() {
                         session.close().await;
                     }

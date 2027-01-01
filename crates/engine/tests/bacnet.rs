@@ -3,6 +3,8 @@
 use std::time::Duration;
 
 use common::{bytes, call, free_udp_port, running};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::net::UdpSocket;
 
@@ -124,4 +126,43 @@ async fn broken_datagrams_are_dropped_and_the_next_request_is_answered() {
             "81 0A 00 17 01 00 30 01 0C 0C 00 00 00 01 19 55 3E 44 41 48 00 00 3F",
         )
         .await;
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let port = free_udp_port();
+    let map = json!({"id": "ahu", "name": "AHU", "family": "bacnet", "points": [
+        {"name": "supply", "at": "AI:1", "type": "float32", "source": {"kind": "fixed", "value": 12.5}},
+        {"name": "speed", "at": "AV:1", "type": "uint16", "scale": 0.1, "source": {"kind": "fixed", "value": 45.6}},
+        {"name": "minus", "at": "AO:3", "type": "int32", "source": {"kind": "fixed", "value": -70000}},
+        {"name": "fan", "at": "BO:1", "type": "bool"},
+        {"name": "mode", "at": "MSV:1", "type": "uint8", "source": {"kind": "fixed", "value": 3}},
+        {"name": "sealed", "at": "AV:2", "type": "float32", "access": "r"}
+    ]});
+    let (dir, engine) = running(map, json!({"protocol": "bacnet", "port": port})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("supply", "12.5"),
+        ("speed", "45.6"),
+        ("minus", "-70000"),
+        ("fan", "false"),
+        ("mode", "3"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for (name, value) in [("speed", "7.3"), ("minus", "12"), ("fan", "true"), ("mode", "200")] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let can = |name: &str| poll.unlockable(&poll.points()[poll.find(name).unwrap()]);
+    assert!(!can("supply") && can("sealed") && can("fan"));
+    let sealed = poll.find("sealed").unwrap();
+    assert_eq!(poll.write(sealed, vec![0, 0]).await.err(), Some(Failure::Exception(40)));
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

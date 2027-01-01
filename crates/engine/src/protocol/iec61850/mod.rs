@@ -11,6 +11,7 @@ use mms::MAX_PDU;
 use model::Model;
 
 mod ber;
+pub(crate) mod client;
 mod mms;
 mod model;
 mod osi;
@@ -53,7 +54,7 @@ impl Protocol for Iec61850 {
     }
 }
 
-fn ied(device: &DeviceConfig) -> &str {
+pub(crate) fn ied(device: &DeviceConfig) -> &str {
     device.text("ied").unwrap_or(DEFAULT_IED)
 }
 

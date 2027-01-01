@@ -1,8 +1,14 @@
 use std::path::Path;
 
-const FILES: [(&str, &str); 3] = [
+use crate::workspace::parse_map;
+
+const FILES: [(&str, &str); 7] = [
     ("maps/power-meter.yaml", include_str!("../sample/maps/power-meter.yaml")),
     ("maps/temp-sensor.yaml", include_str!("../sample/maps/temp-sensor.yaml")),
+    ("maps/solar-inverter.yaml", include_str!("../sample/maps/solar-inverter.yaml")),
+    ("maps/pcs.yaml", include_str!("../sample/maps/pcs.yaml")),
+    ("maps/bss.yaml", include_str!("../sample/maps/bss.yaml")),
+    ("maps/ess.yaml", include_str!("../sample/maps/ess.yaml")),
     ("workspace.yaml", include_str!("../sample/workspace.yaml")),
 ];
 
@@ -16,4 +22,13 @@ pub fn create(root: &Path) -> Result<(), String> {
         std::fs::write(root.join(name), text).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// 새 맵을 만들 때 고를 수 있는 예시 맵
+pub fn maps() -> Result<Vec<serde_json::Value>, String> {
+    FILES
+        .iter()
+        .filter(|(name, _)| name.starts_with("maps/"))
+        .map(|(_, text)| serde_json::to_value(parse_map(text)?).map_err(|error| error.to_string()))
+        .collect()
 }

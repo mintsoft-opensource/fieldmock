@@ -6,6 +6,8 @@ mod common;
 use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
+use fieldmock_engine::client::{Client, Failure};
+use fieldmock_engine::poll::Poll;
 use fieldmock_engine::{Engine, Origin};
 use rand::RngCore;
 use serde_json::{Value as Json, json};
@@ -341,4 +343,61 @@ async fn stopping_closes_the_port_and_leaves_no_files() {
     assert_eq!(files, ["maps", "workspace.yaml"]);
     let after: Vec<_> = std::fs::read_dir(".").unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let (dir, engine, port) = device().await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [("Speed", "12.5"), ("Serial", "7"), ("Label", "")] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for (name, value) in [("Speed", "-3.4"), ("Label", "abcd"), ("Label", "z")] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let serial = poll.find("Serial").unwrap();
+    assert_eq!(poll.write(serial, vec![0, 1]).await.err(), Some(Failure::Exception(0x803B)));
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
+
+    let point = |at: &str, kind: &str| serde_json::from_value(json!({"name": "p", "at": at, "type": kind})).unwrap();
+    let address = ([127, 0, 0, 1], port).into();
+    let mut client = Client::opcua(address, Duration::from_secs(2)).channel_life(Duration::from_secs(1));
+    assert_eq!(client.read_tag(&point("ns=2;s=Nothing", "bool")).await, Err(Failure::Unmapped));
+    assert_eq!(client.read_tag(&point("ns=2;s=Serial", "int32")).await, Err(Failure::WrongType));
+    // 채널은 접속을 유지한 채 새로 고친다
+    let local = client.local().map(String::from);
+    let mut renewed = 0;
+    for _ in 0..12 {
+        assert_eq!(client.read_tag(&point("ns=2;s=Serial", "uint32")).await, Ok(vec![0, 7]));
+        renewed += std::mem::take(&mut client.earlier).len();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(renewed >= 2, "{renewed}");
+    assert_eq!(client.local().map(String::from), local);
+
+    // 세션을 닫지 않으면 서버가 받는 세션(100개)이 바닥난다
+    for _ in 0..120 {
+        let mut client = Client::opcua(address, Duration::from_secs(2));
+        client.connect().await.unwrap();
+        drop(client);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let frames = call(&engine, "get_frames", json!({"after": 0, "device": "d1"})).await;
+    let names: Vec<_> = frames["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| frame["summary"].to_string())
+        .collect();
+    let count = |wanted: &str| names.iter().filter(|name| name.contains(wanted)).count();
+    assert_eq!(count("CloseSession"), count("CloseSecureChannel"), "{names:?}");
+    assert!(count("CloseSession") > 10);
 }

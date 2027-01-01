@@ -1,0 +1,373 @@
+# SunSpec 모델 1(공통), 701(교류 측정), 704(교류 제어), 713(저장 용량), 715(운전 제어)의 배치. PCS 와 배터리를 묶은 100kW/215kWh ESS 이고 10분마다 방전(+)과 충전(-)을 오간다
+schema: 1
+id: ess
+name: ESS 예시 (SunSpec)
+notation: zero
+unmapped: error
+order: ABCD
+points:
+  - { name: sunspec_id, area: holding, address: 40000, type: string, length: 4, access: r, description: SunSpec 표식, source: { kind: fixed, value: SunS } }
+  - { name: common_model, area: holding, address: 40002, type: uint16, access: r, description: 공통 모델 번호, source: { kind: fixed, value: 1 } }
+  - { name: common_length, area: holding, address: 40003, type: uint16, access: r, description: 공통 모델 길이, source: { kind: fixed, value: 66 } }
+  - { name: manufacturer, area: holding, address: 40004, type: string, length: 32, access: r, description: 제조사, source: { kind: fixed, value: FieldMock } }
+  - { name: model, area: holding, address: 40020, type: string, length: 32, access: r, description: 모델, source: { kind: fixed, value: ESS-100K-215K } }
+  - { name: options, area: holding, address: 40036, type: string, length: 16, access: r, description: 옵션 }
+  - { name: version, area: holding, address: 40044, type: string, length: 16, access: r, description: 펌웨어 버전, source: { kind: fixed, value: "1.0.0" } }
+  - { name: serial_number, area: holding, address: 40052, type: string, length: 32, access: r, description: 일련번호, source: { kind: fixed, value: FM-ESS-0001 } }
+  - { name: device_address, area: holding, address: 40068, type: uint16, access: r, description: 기기 주소, source: { kind: fixed, value: 1 } }
+  - { name: pad, area: holding, address: 40069, type: int16, access: r, description: 빈 칸, source: { kind: fixed, value: -32768 } }
+  - { name: ac_model, area: holding, address: 40070, type: uint16, access: r, description: 교류 측정 모델 번호, source: { kind: fixed, value: 701 } }
+  - { name: ac_length, area: holding, address: 40071, type: uint16, access: r, description: 교류 측정 모델 길이, source: { kind: fixed, value: 153 } }
+  - name: ac_wiring
+    area: holding
+    address: 40072
+    type: uint16
+    access: r
+    description: 결선(3상)
+    source: { kind: fixed, value: 2 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 0: 단상, 1: 단상 3선, 2: 3상 } }
+  - name: ac_state
+    area: holding
+    address: 40073
+    type: uint16
+    access: r
+    description: 동작
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - name: ac_inverter_state
+    area: holding
+    address: 40074
+    type: uint16
+    access: r
+    description: 변환 상태
+    source: { kind: fixed, value: 3 }
+    bits:
+      - { name: state, bit: 0, width: 3, labels: { 0: 꺼짐, 1: 절전, 2: 기동 중, 3: 운전 중, 4: 출력 제한, 5: 정지 중, 6: 고장, 7: 대기 } }
+  - name: ac_grid
+    area: holding
+    address: 40075
+    type: uint16
+    access: r
+    description: 계통 연결
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끊김, 1: 연결 } }
+  - { name: ac_alarm_high, area: holding, address: 40076, type: uint16, access: r, description: 경보 위쪽 16비트, source: { kind: fixed, value: 0 } }
+  - name: ac_alarm
+    area: holding
+    address: 40077
+    type: uint16
+    access: r
+    description: 경보
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: ground_fault, bit: 0 }
+      - { name: dc_over_volt, bit: 1 }
+      - { name: ac_disconnect, bit: 2 }
+      - { name: dc_disconnect, bit: 3 }
+      - { name: grid_disconnect, bit: 4 }
+      - { name: cabinet_open, bit: 5 }
+      - { name: manual_shutdown, bit: 6 }
+      - { name: over_temp, bit: 7 }
+      - { name: over_frequency, bit: 8 }
+      - { name: under_frequency, bit: 9 }
+      - { name: ac_over_volt, bit: 10 }
+      - { name: ac_under_volt, bit: 11 }
+      - { name: blown_fuse, bit: 12 }
+      - { name: under_temp, bit: 13 }
+      - { name: memory_loss, bit: 14 }
+      - { name: hw_test_failure, bit: 15 }
+  - { name: ac_mode, area: holding, address: 40078, type: uint32, access: r, description: "운전 방식 비트(0 계통 추종, 1 계통 형성)", source: { kind: fixed, value: 1 } }
+  - { name: ac_power, area: holding, address: 40080, type: int16, scale: 10, unit: W, access: r, description: "유효 전력(방전 +, 충전 -)", source: { kind: sine, min: -100000, max: 100000, periodSec: 600 } }
+  - { name: ac_apparent_power, area: holding, address: 40081, type: int16, scale: 10, unit: VA, access: r, description: 피상 전력, source: { kind: sine, min: -100500.0, max: 100500.0, periodSec: 600 } }
+  - { name: ac_reactive_power, area: holding, address: 40082, type: int16, scale: 10, unit: var, access: r, description: 무효 전력, source: { kind: sine, min: -10040.0, max: 10040.0, periodSec: 600 } }
+  - { name: ac_power_factor, area: holding, address: 40083, type: int16, scale: 0.001, access: r, description: 역률, source: { kind: fixed, value: 0.995 } }
+  - { name: ac_current, area: holding, address: 40084, type: int16, scale: 0.1, unit: A, access: r, description: 교류 전류 합계, source: { kind: sine, min: -458.1, max: 458.1, periodSec: 600 } }
+  - { name: ac_voltage_ll, area: holding, address: 40085, type: uint16, scale: 0.1, unit: V, access: r, description: 선간 전압 평균, source: { kind: walk, min: 379, max: 383, step: 0.2 } }
+  - { name: ac_voltage_ln, area: holding, address: 40086, type: uint16, scale: 0.1, unit: V, access: r, description: 상 전압 평균, source: { kind: walk, min: 219, max: 221, step: 0.2 } }
+  - { name: ac_frequency, area: holding, address: 40087, type: uint32, scale: 0.01, unit: Hz, access: r, description: 주파수, source: { kind: walk, min: 59.95, max: 60.05, step: 0.01 } }
+  - { name: ac_energy_discharged, area: holding, address: 40089, type: uint64, unit: Wh, access: r, description: 누적 방전 전력량, source: { kind: counter, min: 182500000, max: 1000000000000, step: 2 } }
+  - { name: ac_energy_charged, area: holding, address: 40093, type: uint64, unit: Wh, access: r, description: 누적 충전 전력량, source: { kind: counter, min: 207400000, max: 1000000000000, step: 2 } }
+  - { name: ac_reactive_energy_out, area: holding, address: 40097, type: uint64, unit: varh, access: r, description: 누적 무효 전력량(공급), source: { kind: counter, min: 18300000, max: 1000000000000, step: 1 } }
+  - { name: ac_reactive_energy_in, area: holding, address: 40101, type: uint64, unit: varh, access: r, description: 누적 무효 전력량(흡수), source: { kind: counter, min: 20800000, max: 1000000000000, step: 1 } }
+  - { name: ac_temp_ambient, area: holding, address: 40105, type: int16, scale: 0.1, unit: °C, access: r, description: 주위 온도, source: { kind: walk, min: 22, max: 27, step: 0.1 } }
+  - { name: ac_temp_cabinet, area: holding, address: 40106, type: int16, scale: 0.1, unit: °C, access: r, description: 함체 온도, source: { kind: walk, min: 28, max: 38, step: 0.1 } }
+  - { name: ac_temp_heatsink, area: holding, address: 40107, type: int16, scale: 0.1, unit: °C, access: r, description: 방열판 온도, source: { kind: walk, min: 35, max: 55, step: 0.2 } }
+  - { name: ac_tmp_trns, area: holding, address: 40108, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: ac_temp_switch, area: holding, address: 40109, type: int16, scale: 0.1, unit: °C, access: r, description: 전력 소자 온도, source: { kind: walk, min: 40, max: 65, step: 0.2 } }
+  - { name: ac_tmp_ot, area: holding, address: 40110, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: ac_power_a, area: holding, address: 40111, type: int16, scale: 10, unit: W, access: r, description: A상 유효 전력, source: { kind: sine, min: -33330.0, max: 33330.0, periodSec: 600 } }
+  - { name: ac_apparent_power_a, area: holding, address: 40112, type: int16, scale: 10, unit: VA, access: r, description: A상 피상 전력, source: { kind: sine, min: -33500.0, max: 33500.0, periodSec: 600 } }
+  - { name: ac_reactive_power_a, area: holding, address: 40113, type: int16, scale: 10, unit: var, access: r, description: A상 무효 전력, source: { kind: sine, min: -3350.0, max: 3350.0, periodSec: 600 } }
+  - { name: ac_power_factor_a, area: holding, address: 40114, type: int16, scale: 0.001, access: r, description: A상 역률, source: { kind: fixed, value: 0.995 } }
+  - { name: ac_current_a, area: holding, address: 40115, type: int16, scale: 0.1, unit: A, access: r, description: A상 전류, source: { kind: sine, min: -152.7, max: 152.7, periodSec: 600 } }
+  - { name: ac_voltage_ab, area: holding, address: 40116, type: uint16, scale: 0.1, unit: V, access: r, description: AB 선간 전압, source: { kind: walk, min: 379, max: 383, step: 0.2 } }
+  - { name: ac_voltage_a, area: holding, address: 40117, type: uint16, scale: 0.1, unit: V, access: r, description: A상 전압, source: { kind: walk, min: 219, max: 221, step: 0.2 } }
+  - { name: ac_energy_discharged_a, area: holding, address: 40118, type: uint64, unit: Wh, access: r, description: A상 누적 방전 전력량, source: { kind: counter, min: 60833000, max: 1000000000000, step: 1 } }
+  - { name: ac_energy_charged_a, area: holding, address: 40122, type: uint64, unit: Wh, access: r, description: A상 누적 충전 전력량, source: { kind: counter, min: 69133000, max: 1000000000000, step: 1 } }
+  - { name: ac_reactive_energy_out_a, area: holding, address: 40126, type: uint64, unit: varh, access: r, description: A상 누적 무효 전력량(공급), source: { kind: counter, min: 6100000, max: 1000000000000, step: 1 } }
+  - { name: ac_reactive_energy_in_a, area: holding, address: 40130, type: uint64, unit: varh, access: r, description: A상 누적 무효 전력량(흡수), source: { kind: counter, min: 6933000, max: 1000000000000, step: 1 } }
+  - { name: ac_power_b, area: holding, address: 40134, type: int16, scale: 10, unit: W, access: r, description: B상 유효 전력, source: { kind: sine, min: -33330.0, max: 33330.0, periodSec: 600 } }
+  - { name: ac_apparent_power_b, area: holding, address: 40135, type: int16, scale: 10, unit: VA, access: r, description: B상 피상 전력, source: { kind: sine, min: -33500.0, max: 33500.0, periodSec: 600 } }
+  - { name: ac_reactive_power_b, area: holding, address: 40136, type: int16, scale: 10, unit: var, access: r, description: B상 무효 전력, source: { kind: sine, min: -3350.0, max: 3350.0, periodSec: 600 } }
+  - { name: ac_power_factor_b, area: holding, address: 40137, type: int16, scale: 0.001, access: r, description: B상 역률, source: { kind: fixed, value: 0.995 } }
+  - { name: ac_current_b, area: holding, address: 40138, type: int16, scale: 0.1, unit: A, access: r, description: B상 전류, source: { kind: sine, min: -152.7, max: 152.7, periodSec: 600 } }
+  - { name: ac_voltage_bc, area: holding, address: 40139, type: uint16, scale: 0.1, unit: V, access: r, description: BC 선간 전압, source: { kind: walk, min: 379, max: 383, step: 0.2 } }
+  - { name: ac_voltage_b, area: holding, address: 40140, type: uint16, scale: 0.1, unit: V, access: r, description: B상 전압, source: { kind: walk, min: 219, max: 221, step: 0.2 } }
+  - { name: ac_energy_discharged_b, area: holding, address: 40141, type: uint64, unit: Wh, access: r, description: B상 누적 방전 전력량, source: { kind: counter, min: 60833000, max: 1000000000000, step: 1 } }
+  - { name: ac_energy_charged_b, area: holding, address: 40145, type: uint64, unit: Wh, access: r, description: B상 누적 충전 전력량, source: { kind: counter, min: 69133000, max: 1000000000000, step: 1 } }
+  - { name: ac_reactive_energy_out_b, area: holding, address: 40149, type: uint64, unit: varh, access: r, description: B상 누적 무효 전력량(공급), source: { kind: counter, min: 6100000, max: 1000000000000, step: 1 } }
+  - { name: ac_reactive_energy_in_b, area: holding, address: 40153, type: uint64, unit: varh, access: r, description: B상 누적 무효 전력량(흡수), source: { kind: counter, min: 6933000, max: 1000000000000, step: 1 } }
+  - { name: ac_power_c, area: holding, address: 40157, type: int16, scale: 10, unit: W, access: r, description: C상 유효 전력, source: { kind: sine, min: -33330.0, max: 33330.0, periodSec: 600 } }
+  - { name: ac_apparent_power_c, area: holding, address: 40158, type: int16, scale: 10, unit: VA, access: r, description: C상 피상 전력, source: { kind: sine, min: -33500.0, max: 33500.0, periodSec: 600 } }
+  - { name: ac_reactive_power_c, area: holding, address: 40159, type: int16, scale: 10, unit: var, access: r, description: C상 무효 전력, source: { kind: sine, min: -3350.0, max: 3350.0, periodSec: 600 } }
+  - { name: ac_power_factor_c, area: holding, address: 40160, type: int16, scale: 0.001, access: r, description: C상 역률, source: { kind: fixed, value: 0.995 } }
+  - { name: ac_current_c, area: holding, address: 40161, type: int16, scale: 0.1, unit: A, access: r, description: C상 전류, source: { kind: sine, min: -152.7, max: 152.7, periodSec: 600 } }
+  - { name: ac_voltage_ca, area: holding, address: 40162, type: uint16, scale: 0.1, unit: V, access: r, description: CA 선간 전압, source: { kind: walk, min: 379, max: 383, step: 0.2 } }
+  - { name: ac_voltage_c, area: holding, address: 40163, type: uint16, scale: 0.1, unit: V, access: r, description: C상 전압, source: { kind: walk, min: 219, max: 221, step: 0.2 } }
+  - { name: ac_energy_discharged_c, area: holding, address: 40164, type: uint64, unit: Wh, access: r, description: C상 누적 방전 전력량, source: { kind: counter, min: 60833000, max: 1000000000000, step: 1 } }
+  - { name: ac_energy_charged_c, area: holding, address: 40168, type: uint64, unit: Wh, access: r, description: C상 누적 충전 전력량, source: { kind: counter, min: 69133000, max: 1000000000000, step: 1 } }
+  - { name: ac_reactive_energy_out_c, area: holding, address: 40172, type: uint64, unit: varh, access: r, description: C상 누적 무효 전력량(공급), source: { kind: counter, min: 6100000, max: 1000000000000, step: 1 } }
+  - { name: ac_reactive_energy_in_c, area: holding, address: 40176, type: uint64, unit: varh, access: r, description: C상 누적 무효 전력량(흡수), source: { kind: counter, min: 6933000, max: 1000000000000, step: 1 } }
+  - { name: ac_throttle, area: holding, address: 40180, type: uint16, unit: "%", access: r, description: 출력 제한 비율, source: { kind: fixed, value: 0 } }
+  - { name: ac_throttle_source, area: holding, address: 40181, type: uint32, access: r, description: 출력 제한 원인 비트, source: { kind: fixed, value: 0 } }
+  - { name: ac_a_sf, area: holding, address: 40183, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: ac_v_sf, area: holding, address: 40184, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: ac_hz_sf, area: holding, address: 40185, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -2 } }
+  - { name: ac_w_sf, area: holding, address: 40186, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: ac_pf_sf, area: holding, address: 40187, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -3 } }
+  - { name: ac_va_sf, area: holding, address: 40188, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: ac_var_sf, area: holding, address: 40189, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: ac_tot_wh_sf, area: holding, address: 40190, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 0 } }
+  - { name: ac_tot_varh_sf, area: holding, address: 40191, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 0 } }
+  - { name: ac_tmp_sf, area: holding, address: 40192, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: ac_alarm_text, area: holding, address: 40193, type: string, length: 64, access: r, description: 제조사 경보 문구 }
+  - { name: control_model, area: holding, address: 40225, type: uint16, access: r, description: 교류 제어 모델 번호, source: { kind: fixed, value: 704 } }
+  - { name: control_length, area: holding, address: 40226, type: uint16, access: r, description: 교류 제어 모델 길이, source: { kind: fixed, value: 65 } }
+  - name: control_pf_discharge_enable
+    area: holding
+    address: 40227
+    type: uint16
+    description: 방전 역률 지령 사용
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - name: control_pf_discharge_enable_revert
+    area: holding
+    address: 40228
+    type: uint16
+    description: 방전 역률 지령 사용(복귀 값)
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - { name: control_pf_discharge_revert_time, area: holding, address: 40229, type: uint32, unit: s, description: 방전 역률 복귀 시간, source: { kind: fixed, value: 0 } }
+  - { name: control_pf_discharge_revert_left, area: holding, address: 40231, type: uint32, unit: s, access: r, description: 방전 역률 복귀까지 남은 시간, source: { kind: fixed, value: 0 } }
+  - name: control_pf_charge_enable
+    area: holding
+    address: 40233
+    type: uint16
+    description: 충전 역률 지령 사용
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - name: control_pf_charge_enable_revert
+    area: holding
+    address: 40234
+    type: uint16
+    description: 충전 역률 지령 사용(복귀 값)
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - { name: control_pf_charge_revert_time, area: holding, address: 40235, type: uint32, unit: s, description: 충전 역률 복귀 시간, source: { kind: fixed, value: 0 } }
+  - { name: control_pf_charge_revert_left, area: holding, address: 40237, type: uint32, unit: s, access: r, description: 충전 역률 복귀까지 남은 시간, source: { kind: fixed, value: 0 } }
+  - name: control_limit_enable
+    area: holding
+    address: 40239
+    type: uint16
+    description: 출력 상한 사용
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - { name: control_limit, area: holding, address: 40240, type: uint16, scale: 0.1, unit: "%", description: 출력 상한, source: { kind: fixed, value: 100 } }
+  - { name: control_limit_revert, area: holding, address: 40241, type: uint16, scale: 0.1, unit: "%", description: 출력 상한(복귀 값), source: { kind: fixed, value: 100 } }
+  - name: control_limit_enable_revert
+    area: holding
+    address: 40242
+    type: uint16
+    description: 출력 상한 사용(복귀 값)
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - { name: control_limit_revert_time, area: holding, address: 40243, type: uint32, unit: s, description: 출력 상한 복귀 시간, source: { kind: fixed, value: 0 } }
+  - { name: control_limit_revert_left, area: holding, address: 40245, type: uint32, unit: s, access: r, description: 출력 상한 복귀까지 남은 시간, source: { kind: fixed, value: 0 } }
+  - name: control_power_enable
+    area: holding
+    address: 40247
+    type: uint16
+    description: 유효 전력 지령 사용
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - name: control_power_mode
+    area: holding
+    address: 40248
+    type: uint16
+    description: 유효 전력 지령 단위
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 정격 대비 %, 1: W } }
+  - { name: control_power, area: holding, address: 40249, type: int32, unit: W, description: "유효 전력 지령(방전 +, 충전 -)", source: { kind: fixed, value: 0 } }
+  - { name: control_power_revert, area: holding, address: 40251, type: int32, unit: W, description: 유효 전력 지령(복귀 값), source: { kind: fixed, value: 0 } }
+  - { name: control_power_percent, area: holding, address: 40253, type: int16, scale: 0.1, unit: "%", description: 유효 전력 지령 비율, source: { kind: fixed, value: 0 } }
+  - { name: control_power_percent_revert, area: holding, address: 40254, type: int16, scale: 0.1, unit: "%", description: 유효 전력 지령 비율(복귀 값), source: { kind: fixed, value: 0 } }
+  - name: control_power_enable_revert
+    area: holding
+    address: 40255
+    type: uint16
+    description: 유효 전력 지령 사용(복귀 값)
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - { name: control_power_revert_time, area: holding, address: 40256, type: uint32, unit: s, description: 유효 전력 지령 복귀 시간, source: { kind: fixed, value: 0 } }
+  - { name: control_power_revert_left, area: holding, address: 40258, type: uint32, unit: s, access: r, description: 유효 전력 지령 복귀까지 남은 시간, source: { kind: fixed, value: 0 } }
+  - name: control_reactive_enable
+    area: holding
+    address: 40260
+    type: uint16
+    description: 무효 전력 지령 사용
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - name: control_reactive_mode
+    area: holding
+    address: 40261
+    type: uint16
+    description: 무효 전력 지령 단위
+    source: { kind: fixed, value: 4 }
+    bits:
+      - { name: state, bit: 0, width: 3, labels: { 0: 유효 정격 대비 %, 1: 무효 정격 대비 %, 2: 가용 무효 대비 %, 3: 피상 정격 대비 %, 4: var } }
+  - name: control_reactive_priority
+    area: holding
+    address: 40262
+    type: uint16
+    description: 우선할 전력
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 0: 유효 전력, 1: 무효 전력, 2: 제조사 정의 } }
+  - { name: control_reactive, area: holding, address: 40263, type: int32, unit: var, description: 무효 전력 지령, source: { kind: fixed, value: 0 } }
+  - { name: control_reactive_revert, area: holding, address: 40265, type: int32, unit: var, description: 무효 전력 지령(복귀 값), source: { kind: fixed, value: 0 } }
+  - { name: control_reactive_percent, area: holding, address: 40267, type: int16, scale: 0.1, unit: "%", description: 무효 전력 지령 비율, source: { kind: fixed, value: 0 } }
+  - { name: control_reactive_percent_revert, area: holding, address: 40268, type: int16, scale: 0.1, unit: "%", description: 무효 전력 지령 비율(복귀 값), source: { kind: fixed, value: 0 } }
+  - name: control_reactive_enable_revert
+    area: holding
+    address: 40269
+    type: uint16
+    description: 무효 전력 지령 사용(복귀 값)
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - { name: control_reactive_revert_time, area: holding, address: 40270, type: uint32, unit: s, description: 무효 전력 지령 복귀 시간, source: { kind: fixed, value: 0 } }
+  - { name: control_reactive_revert_left, area: holding, address: 40272, type: uint32, unit: s, access: r, description: 무효 전력 지령 복귀까지 남은 시간, source: { kind: fixed, value: 0 } }
+  - { name: control_ramp, area: holding, address: 40274, type: uint16, unit: "%/s", description: 유효 전력 증감률, source: { kind: fixed, value: 10 } }
+  - name: control_ramp_reference
+    area: holding
+    address: 40275
+    type: uint16
+    description: 증감률 기준
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 최대 전류, 1: 최대 전력 } }
+  - { name: control_reactive_ramp, area: holding, address: 40276, type: uint16, unit: "%/s", description: 무효 전력 증감률, source: { kind: fixed, value: 10 } }
+  - name: control_anti_islanding
+    area: holding
+    address: 40277
+    type: uint16
+    description: 단독 운전 방지
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 끔, 1: 켬 } }
+  - { name: control_pf_sf, area: holding, address: 40278, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -3 } }
+  - { name: control_wmax_lim_pct_sf, area: holding, address: 40279, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: control_wset_sf, area: holding, address: 40280, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 0 } }
+  - { name: control_wset_pct_sf, area: holding, address: 40281, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: control_var_set_sf, area: holding, address: 40282, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 0 } }
+  - { name: control_var_set_pct_sf, area: holding, address: 40283, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: control_pf_discharge, area: holding, address: 40284, type: uint16, scale: 0.001, description: 방전 역률, source: { kind: fixed, value: 1.0 } }
+  - name: control_excitation_discharge
+    area: holding
+    address: 40285
+    type: uint16
+    description: 방전 여자
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 과여자, 1: 부족 여자 } }
+  - { name: control_pf_discharge_revert, area: holding, address: 40286, type: uint16, scale: 0.001, description: 방전 복귀 값 역률, source: { kind: fixed, value: 1.0 } }
+  - name: control_excitation_discharge_revert
+    area: holding
+    address: 40287
+    type: uint16
+    description: 방전 복귀 값 여자
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 과여자, 1: 부족 여자 } }
+  - { name: control_pf_charge, area: holding, address: 40288, type: uint16, scale: 0.001, description: 충전 역률, source: { kind: fixed, value: 1.0 } }
+  - name: control_excitation_charge
+    area: holding
+    address: 40289
+    type: uint16
+    description: 충전 여자
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 과여자, 1: 부족 여자 } }
+  - { name: control_pf_charge_revert, area: holding, address: 40290, type: uint16, scale: 0.001, description: 충전 복귀 값 역률, source: { kind: fixed, value: 1.0 } }
+  - name: control_excitation_charge_revert
+    area: holding
+    address: 40291
+    type: uint16
+    description: 충전 복귀 값 여자
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 과여자, 1: 부족 여자 } }
+  - { name: storage_model, area: holding, address: 40292, type: uint16, access: r, description: 저장 용량 모델 번호, source: { kind: fixed, value: 713 } }
+  - { name: storage_length, area: holding, address: 40293, type: uint16, access: r, description: 저장 용량 모델 길이, source: { kind: fixed, value: 7 } }
+  - { name: storage_capacity, area: holding, address: 40294, type: uint16, scale: 100, unit: Wh, access: r, description: 정격 전력량, source: { kind: fixed, value: 215000 } }
+  - { name: storage_available, area: holding, address: 40295, type: uint16, scale: 100, unit: Wh, access: r, description: 쓸 수 있는 전력량, source: { kind: walk, min: 124700, max: 133300, step: 200 } }
+  - { name: storage_soc, area: holding, address: 40296, type: uint16, scale: 0.1, unit: "%", access: r, description: 충전율, source: { kind: walk, min: 58, max: 62, step: 0.1 } }
+  - { name: storage_soh, area: holding, address: 40297, type: uint16, scale: 0.1, unit: "%", access: r, description: 건강도, source: { kind: fixed, value: 98.5 } }
+  - name: storage_state
+    area: holding
+    address: 40298
+    type: uint16
+    access: r
+    description: 상태
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 0: 정상, 1: 주의, 2: 오류 } }
+  - { name: storage_wh_sf, area: holding, address: 40299, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 2 } }
+  - { name: storage_pct_sf, area: holding, address: 40300, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: operation_model, area: holding, address: 40301, type: uint16, access: r, description: 운전 제어 모델 번호, source: { kind: fixed, value: 715 } }
+  - { name: operation_length, area: holding, address: 40302, type: uint16, access: r, description: 운전 제어 모델 길이, source: { kind: fixed, value: 7 } }
+  - name: operation_control
+    area: holding
+    address: 40303
+    type: uint16
+    access: r
+    description: 제어 위치
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 원격, 1: 현장 } }
+  - { name: operation_heartbeat, area: holding, address: 40304, type: uint32, access: r, description: 기기 생존 신호, source: { kind: counter, min: 0, max: 4294967294, step: 1 } }
+  - { name: operation_controller_heartbeat, area: holding, address: 40306, type: uint32, description: 제어기 생존 신호, source: { kind: fixed, value: 0 } }
+  - { name: operation_alarm_reset, area: holding, address: 40308, type: uint16, description: 경보 해제(1), source: { kind: fixed, value: 0 } }
+  - name: operation_command
+    area: holding
+    address: 40309
+    type: uint16
+    description: 운전 지령
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 0: 정지, 1: 기동, 2: 대기 진입, 3: 대기 해제 } }
+  - { name: end_model, area: holding, address: 40310, type: uint16, access: r, description: 끝 표식, source: { kind: fixed, value: 65535 } }
+  - { name: end_length, area: holding, address: 40311, type: uint16, access: r, description: 끝 길이, source: { kind: fixed, value: 0 } }

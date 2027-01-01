@@ -4,6 +4,8 @@ mod common;
 
 use common::{bytes, call, free_tcp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde_json::json;
 use tempfile::TempDir;
@@ -239,4 +241,35 @@ async fn addresses_are_checked() {
     ] {
         assert!(check(at, kind).await > 0, "{at} {kind}");
     }
+}
+
+/// 앱의 클라이언트가 실제로 접속해 모든 타입을 읽고 쓴다
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let (dir, engine, _) = device().await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    let at = |poll: &Poll, name: &str| poll.find(name).unwrap();
+    for (name, value) in [("speed", "1.5"), ("alarm", "true"), ("serial", "4660"), ("flag", "258"), ("a", "")] {
+        let index = at(&poll, name);
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    assert_eq!(poll.address(&poll.points()[0]), "DB1.DBD0");
+    for (name, value) in [("speed", "-12.25"), ("count", "-300"), ("run", "1"), ("flag", "7"), ("a", "hello")] {
+        let index = at(&poll, name);
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        let shown = if value == "1" { "true" } else { value };
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), shown, "{name}");
+    }
+    let alarm = at(&poll, "alarm");
+    assert!(!poll.writable(&poll.points()[alarm]) && poll.unlockable(&poll.points()[alarm]));
+    assert_eq!(poll.write(alarm, vec![0]).await.err(), Some(Failure::Exception(3)));
+    assert_eq!(poll.read(alarm).await.unwrap().value.to_string(), "true");
+    assert!(poll.encode(alarm, "maybe").is_err());
+
+    // 껐다 켜면 새로 접속한다
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(matches!(poll.read(0).await.err(), Some(Failure::Io(_))));
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

@@ -8,6 +8,8 @@ use super::transport::{Stream, serve_stream};
 use super::{Context, Meta, Protocol, Record, Starting, Support};
 use crate::bank::{Bank, Fault, Slot};
 
+pub(crate) mod client;
+
 const DT: u16 = 1;
 const LD: u16 = 2;
 const FL: u16 = 3;
@@ -18,7 +20,7 @@ const L: u16 = 7;
 
 /// 프레임의 최대 글자 수. `%` 는 보통, `<` 는 확장 머리다
 const SHORT: usize = 118;
-const LONG: usize = 2048;
+pub(crate) const LONG: usize = 2048;
 
 const BCC: u8 = 40;
 const FORMAT: u8 = 41;

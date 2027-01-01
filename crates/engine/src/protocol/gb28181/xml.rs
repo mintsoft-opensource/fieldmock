@@ -2,7 +2,7 @@
 
 use fieldmock_core::Value;
 use quick_xml::Reader;
-use quick_xml::escape::escape;
+use quick_xml::escape::{escape, unescape};
 use quick_xml::events::Event;
 
 use crate::bank::Bank;
@@ -60,6 +60,33 @@ pub fn command(body: &[u8]) -> Option<Command> {
         sn: sn?,
         device: device?,
     })
+}
+
+pub fn query(kind: &str, sn: u32, device: &str) -> String {
+    document("Query", kind, sn, device, "")
+}
+
+/// 문서 바로 아래에 있는 값 하나. 규격의 글자 집합은 GB2312 지만 UTF-8 로 보내는 기기도 많다.
+pub fn child(body: &[u8], name: &str) -> Option<String> {
+    let text = match std::str::from_utf8(body) {
+        Ok(text) => text.into(),
+        Err(_) => encoding_rs::GBK.decode_without_bom_handling(body).0,
+    };
+    let mut reader = Reader::from_str(&text);
+    let mut depth = 0;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(tag) if depth == 1 && tag.name().as_ref() == name => {
+                let inner = reader.read_text(tag.name()).ok()?.into_inner();
+                return Some(unescape(inner.trim()).ok()?.into_owned());
+            }
+            Event::Empty(tag) if depth == 1 && tag.name().as_ref() == name => return Some(String::new()),
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
 }
 
 fn read(bank: &Bank, at: &str) -> Option<Value> {
@@ -230,6 +257,16 @@ mod tests {
             assert_eq!(command(bad.as_bytes()), None, "{bad:.40}");
         }
         assert_eq!(command(&[0xff; 100]), None);
+    }
+
+    #[test]
+    fn a_child_is_found_below_the_root_only() {
+        let body = "<Response>\r\n<Item><Model>x</Model></Item><Model> a&lt;b </Model><Firmware/></Response>";
+        assert_eq!(child(body.as_bytes(), "Model").as_deref(), Some("a<b"));
+        assert_eq!(child(body.as_bytes(), "Firmware").as_deref(), Some(""));
+        assert_eq!(child(body.as_bytes(), "Result"), None);
+        // GB2312 로 적은 "摄"
+        assert_eq!(child(b"<R><Name>\xc9\xe3</Name></R>", "Name").as_deref(), Some("摄"));
     }
 
     #[test]

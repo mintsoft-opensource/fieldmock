@@ -15,10 +15,10 @@ use crate::protocol::Record;
 /// 아래 계층의 머리를 더한 요청 하나의 최대 크기
 const MAX_REQUEST: usize = MAX_PDU + 1024;
 
-const ACSE: &[u8] = &[0x52, 1, 0, 1];
+pub const ACSE: &[u8] = &[0x52, 1, 0, 1];
 /// 1.0.9506.2.1 과 판 번호만 다른 1.0.9506.2.3
-const MMS: [&[u8]; 2] = [&[0x28, 0xca, 0x22, 2, 1], &[0x28, 0xca, 0x22, 2, 3]];
-const BER: &[u8] = &[0x51, 1];
+pub const MMS: [&[u8]; 2] = [&[0x28, 0xca, 0x22, 2, 1], &[0x28, 0xca, 0x22, 2, 3]];
+pub const BER: &[u8] = &[0x51, 1];
 
 #[derive(Default)]
 struct Link {
@@ -98,6 +98,7 @@ pub async fn serve(mut stream: TcpStream, peer: SocketAddr, station: Arc<Station
             Step::Last(answer) => (answer, true),
             Step::Close(summary) => {
                 station.ctx.log(Record {
+                    unasked: true,
                     summary: summary.into(),
                     ..record
                 });
@@ -112,6 +113,7 @@ pub async fn serve(mut stream: TcpStream, peer: SocketAddr, station: Arc<Station
             }
         };
         station.ctx.log(Record {
+            unasked: ["Transport connect", "Associate", "Conclude", "Release"].contains(&answer.summary.as_str()),
             response: Some(&answer.pdu),
             summary: answer.summary,
             exception: answer.exception,
@@ -124,7 +126,7 @@ pub async fn serve(mut stream: TcpStream, peer: SocketAddr, station: Arc<Station
     }
 }
 
-fn tpkt(packet: &[u8]) -> Vec<u8> {
+pub fn tpkt(packet: &[u8]) -> Vec<u8> {
     let size = (packet.len() + 4) as u16;
     [&[3, 0], &size.to_be_bytes()[..], packet].concat()
 }
@@ -165,7 +167,7 @@ fn connect(packet: &[u8]) -> Option<(Vec<u8>, usize)> {
 }
 
 /// 세션 항목 하나를 떼어 (종류, 내용) 으로. 길이 255 는 뒤에 두 바이트 길이가 온다.
-fn unit<'a>(input: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
+pub fn unit<'a>(input: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
     let (kind, size, rest) = match input {
         [kind, 0xff, high, low, rest @ ..] => (*kind, usize::from(u16::from_be_bytes([*high, *low])), rest),
         [kind, size, rest @ ..] if *size != 0xff => (*kind, usize::from(*size), rest),
@@ -176,7 +178,7 @@ fn unit<'a>(input: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
     Some((kind, content))
 }
 
-fn put(kind: u8, content: &[u8]) -> Vec<u8> {
+pub fn put(kind: u8, content: &[u8]) -> Vec<u8> {
     let size = content.len();
     let head = match size {
         0..=254 => vec![kind, size as u8],
@@ -237,12 +239,12 @@ fn session(station: &Station, link: &mut Link, data: &[u8]) -> Option<Step> {
 }
 
 /// 표현 계층의 `fully-encoded-data` 의 내용에서 (문맥 번호, PDU) 를 꺼낸다.
-fn user_data(input: &[u8]) -> Option<(i128, &[u8])> {
+pub fn user_data(input: &[u8]) -> Option<(i128, &[u8])> {
     let fields = items(only(input, 0x30)?)?;
     Some((read_int(find(&fields, 2)?)?, find(&fields, 0xa0)?))
 }
 
-fn wrap(context: i128, pdu: &[u8]) -> Vec<u8> {
+pub fn wrap(context: i128, pdu: &[u8]) -> Vec<u8> {
     tlv(0x61, &group(0x30, &[int(2, context), tlv(0xa0, pdu)]))
 }
 

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use common::{call, free_tcp_port, running, workspace};
 use fieldmock_engine::Origin;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -157,4 +158,25 @@ async fn addresses_and_names_are_checked() {
         let error = engine.call("start_device", json!({"id": id}), Origin::App).await.unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_current_values() {
+    let fixed = |value: Json| json!({"kind": "fixed", "value": value});
+    let map = json!({"id": "mill", "name": "Mill", "family": "mtconnect", "points": [
+        {"name": "x", "at": "sample/POSITION/x1", "type": "int32", "scale": 0.001, "source": fixed(json!(-12.345))},
+        {"name": "program", "at": "event/PROGRAM/prog", "type": "string", "length": 20, "source": fixed(json!("O<1>& 펌프"))},
+        {"name": "door", "at": "event/DOOR_STATE/door", "type": "bool", "source": fixed(json!(true))},
+        {"name": "system", "at": "condition/SYSTEM/sys", "type": "uint16", "source": fixed(json!(1))},
+        {"name": "alarm", "at": "condition/COMMUNICATIONS/comms", "type": "bool", "source": fixed(json!(true))}
+    ]});
+    let port = free_tcp_port();
+    let (dir, engine) = running(map, json!({"protocol": "mtconnect", "port": port})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (index, want) in ["-12.345", "O<1>& 펌프", "true", "1", "true"].into_iter().enumerate() {
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), want);
+        assert!(!poll.unlockable(&poll.points()[index]));
+    }
+    call(&engine, "write_point", json!({"device": "d1", "point": "x", "value": 3})).await;
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "3");
 }

@@ -30,6 +30,9 @@ jobs:
           - platform: ubuntu-22.04
             args: ''
             rust-targets: ''
+          - platform: ubuntu-22.04-arm
+            args: ''
+            rust-targets: ''
           - platform: windows-latest
             args: ''
             rust-targets: ''
@@ -78,6 +81,8 @@ jobs:
             target: x86_64-apple-darwin
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+          - platform: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.platform }}
@@ -98,12 +103,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET: ${{ matrix.target }}
         run: |
+          cp LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt "target/$TARGET/release/"
           cd "target/$TARGET/release"
           if [ "$RUNNER_OS" = Windows ]; then
-            7z a "fieldmock-cli-$TARGET.zip" fieldmock.exe
+            7z a "fieldmock-cli-$TARGET.zip" fieldmock.exe LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt
             gh release upload "$TAG" "fieldmock-cli-$TARGET.zip" --clobber -R "$GITHUB_REPOSITORY"
           else
-            tar czf "fieldmock-cli-$TARGET.tar.gz" fieldmock
+            tar czf "fieldmock-cli-$TARGET.tar.gz" fieldmock LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt
             gh release upload "$TAG" "fieldmock-cli-$TARGET.tar.gz" --clobber -R "$GITHUB_REPOSITORY"
           fi
 

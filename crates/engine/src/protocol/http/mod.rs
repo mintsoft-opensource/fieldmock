@@ -8,6 +8,7 @@ use crate::bank::{Bank, Fault, Slot};
 use crate::protocol::mqtt::payload;
 use crate::protocol::{Context, Endpoint, Meta, Protocol, Starting, Support};
 
+pub(crate) mod client;
 pub mod server;
 
 use server::{Call, Reply};

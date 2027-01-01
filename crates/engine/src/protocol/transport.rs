@@ -1,26 +1,118 @@
 //! 프로토콜이 함께 쓰는 입출력. 포트를 여는 방식과 오류 문구, 접속 수 제한을 한곳에 둔다.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context as TaskContext, Poll, ready};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_serial::{DataBits, Parity, SerialPortBuilderExt, SerialStream, StopBits};
 
 use super::{Context, Endpoint, Field, Running};
+use crate::frames::now;
 use crate::workspace::DeviceConfig;
 
 pub const MAX_CONNECTIONS: usize = 256;
+
+/// 지금 열려 있는 접속과 접속한 때. 연 포트의 주소는 이 프로세스에서 하나뿐이다.
+static OPEN: Mutex<BTreeMap<(SocketAddr, SocketAddr), u64>> = Mutex::new(BTreeMap::new());
+
+fn open() -> MutexGuard<'static, BTreeMap<(SocketAddr, SocketAddr), u64>> {
+    OPEN.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// 접속이 끝나거나 서버가 멈추면 목록에서 빠지게 한다
+struct Connection((SocketAddr, SocketAddr));
+
+impl Connection {
+    fn new(server: SocketAddr, peer: SocketAddr) -> Self {
+        open().insert((server, peer), now());
+        Connection((server, peer))
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        open().remove(&self.0);
+    }
+}
+
+pub fn connections(server: SocketAddr) -> Vec<(String, u64)> {
+    let open = open();
+    let own = open.iter().filter(|((address, _), _)| *address == server);
+    own.map(|((_, peer), since)| (peer.to_string(), *since)).collect()
+}
 
 /// TCP 접속이나 직렬 포트. 직렬 프로토콜은 이것 위에 만들어 두 가지로 모두 돈다.
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
-fn explain(error: &std::io::Error, address: SocketAddr) -> String {
+/// UDP 를 접속처럼 쓴다. 한 번 쓴 것이 데이터그램 하나로 나가고, 받은 데이터그램은 이어서 읽는다.
+pub struct Datagrams {
+    socket: UdpSocket,
+    waiting: std::io::Cursor<Vec<u8>>,
+}
+
+impl Datagrams {
+    pub async fn connect(address: SocketAddr) -> std::io::Result<Self> {
+        let any: SocketAddr = if address.is_ipv4() {
+            ([0, 0, 0, 0], 0).into()
+        } else {
+            ([0u16; 8], 0).into()
+        };
+        Self::between(any, address).await
+    }
+
+    /// 이쪽 주소를 정해 연다
+    pub async fn between(own: SocketAddr, address: SocketAddr) -> std::io::Result<Self> {
+        let socket = UdpSocket::bind(own).await?;
+        socket.connect(address).await?;
+        Ok(Datagrams {
+            socket,
+            waiting: Default::default(),
+        })
+    }
+
+    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+}
+
+impl AsyncRead for Datagrams {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut TaskContext, out: &mut ReadBuf) -> Poll<std::io::Result<()>> {
+        if self.waiting.position() >= self.waiting.get_ref().len() as u64 {
+            let mut buffer = vec![0; 65536];
+            let mut datagram = ReadBuf::new(&mut buffer);
+            ready!(self.socket.poll_recv(cx, &mut datagram))?;
+            let size = datagram.filled().len();
+            buffer.truncate(size);
+            self.waiting = std::io::Cursor::new(buffer);
+        }
+        Pin::new(&mut self.waiting).poll_read(cx, out)
+    }
+}
+
+impl AsyncWrite for Datagrams {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut TaskContext, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+        self.socket.poll_send(cx, bytes)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut TaskContext) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+pub fn explain(error: &std::io::Error, address: SocketAddr) -> String {
     match error.kind() {
         std::io::ErrorKind::AddrInUse => format!("port {} is already in use by another program", address.port()),
         std::io::ErrorKind::PermissionDenied => format!(
@@ -48,9 +140,10 @@ where
                     Ok((stream, peer)) => {
                         let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
                         let _ = stream.set_nodelay(true);
+                        let connection = Connection::new(address, peer);
                         let serving = serve(stream, peer);
                         connections.spawn(async move {
-                            let _slot = slot;
+                            let _held = (slot, connection);
                             let _ = serving.await;
                         });
                     }
@@ -67,6 +160,20 @@ pub async fn bind_udp(address: SocketAddr) -> Result<UdpSocket, String> {
 }
 
 /// 기기 설정(`serial`, `baud`, `dataBits`, `parity`, `stopBits`)대로 직렬 포트를 연다.
+/// 같은 포트를 같은 설정으로 여는지 가리는 이름. 적지 않은 값은 `open_serial` 의 기본값이다
+pub fn serial_key(device: &DeviceConfig) -> String {
+    let number = |key, default| device.number(key).unwrap_or(default) as u32;
+    let parity = device.text("parity").filter(|parity| ["even", "odd"].contains(parity));
+    format!(
+        "{} {} {} {} {}",
+        device.text("serial").unwrap_or_default(),
+        number("baud", 9600.0),
+        if number("dataBits", 8.0) == 7 { 7 } else { 8 },
+        parity.unwrap_or("none"),
+        if number("stopBits", 1.0) == 2 { 2 } else { 1 },
+    )
+}
+
 pub fn open_serial(device: &DeviceConfig) -> Result<SerialStream, String> {
     let path = device.text("serial").ok_or("choose a serial port")?;
     let baud = device.number("baud").unwrap_or(9600.0) as u32;
@@ -120,7 +227,8 @@ where
 /// 직렬 포트 설정 칸
 pub fn serial_fields() -> Vec<Field> {
     vec![
-        Field::text("serial", "Serial port", "").help("COM3 or /dev/ttyUSB0. Leave empty to listen on TCP instead"),
+        Field::text("serial", "Serial port", "")
+            .help("COM3 or /dev/ttyUSB0 (Raspberry Pi: /dev/serial0). Leave empty to listen on TCP instead"),
         Field::select(
             "baud",
             "Baud rate",

@@ -11,6 +11,8 @@ use super::{Context, Field, Meta, Protocol, Record, Starting, Support};
 use crate::bank::{Bank, Slot};
 use crate::workspace::DeviceConfig;
 
+pub mod client;
+
 const NAMES: [&str; 5] = ["gross", "tare", "motion", "overload", "decimals"];
 const LIMIT: f64 = 999_999.0;
 
@@ -55,13 +57,17 @@ impl Protocol for Toledo {
     }
 }
 
+fn interval_of(device: &DeviceConfig) -> Duration {
+    Duration::from_millis(device.number("intervalMs").unwrap_or(200.0).clamp(20.0, 60_000.0) as u64)
+}
+
+fn sends_checksum(device: &DeviceConfig) -> bool {
+    !device.options.contains_key("checksum") || device.flag("checksum")
+}
+
 async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::io::Result<()> {
-    let every = ctx
-        .only(|device, _| device.number("intervalMs"))
-        .flatten()
-        .unwrap_or(200.0)
-        .clamp(20.0, 60_000.0);
-    let mut clock = interval(Duration::from_millis(every as u64));
+    let every = ctx.only(|device, _| interval_of(device)).unwrap_or(Duration::from_millis(200));
+    let mut clock = interval(every);
     clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut ignored = [0u8; 256];
     loop {
@@ -77,7 +83,7 @@ async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::
                     continue;
                 };
                 stream.write_all(&frame).await?;
-                ctx.log(Record { peer: peer.clone(), device: Some(device), request: &frame, summary, ..Record::default() });
+                ctx.log(Record { peer: peer.clone(), device: Some(device), request: &frame, summary, unasked: true, ..Record::default() });
             }
         }
     }
@@ -127,7 +133,7 @@ fn frame(device: &DeviceConfig, bank: &Bank) -> (Vec<u8>, String) {
     frame.extend(digits(weight).bytes());
     frame.extend(digits(tare).bytes());
     frame.push(b'\r');
-    if !device.options.contains_key("checksum") || device.flag("checksum") {
+    if sends_checksum(device) {
         // 앞 글자 합의 아래 7비트에 대한 2의 보수
         let sum = frame.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte));
         frame.push(sum.wrapping_neg() & 0x7f);

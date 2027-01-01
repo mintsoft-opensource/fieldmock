@@ -15,7 +15,7 @@ use crate::protocol::{Context, Record};
 
 /// 응답을 기다리는 요청을 기억하는 개수
 const MAX_WAITING: usize = 64;
-const MAX_MESSAGE: usize = 1 << 24;
+pub(super) const MAX_MESSAGE: usize = 1 << 24;
 
 pub async fn serve(client: TcpStream, peer: SocketAddr, backend: Arc<Backend>) -> std::io::Result<()> {
     let server = TcpStream::connect(backend.address).await?;
@@ -153,6 +153,7 @@ impl Log {
             device: self.ctx.only(|device, _| device.id.clone()),
             request,
             response,
+            unasked: is_session(&summary),
             summary,
             problem,
             ..Record::default()
@@ -160,7 +161,21 @@ impl Log {
     }
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+/// 채널과 세션을 열고 닫는 요청인가. 거절당하면 이름 뒤에 까닭이 붙는다
+fn is_session(summary: &str) -> bool {
+    let service = summary.split(':').next().unwrap_or_default();
+    [
+        "Hello",
+        "OpenSecureChannel",
+        "CloseSecureChannel",
+        "CreateSession",
+        "ActivateSession",
+        "CloseSession",
+    ]
+    .contains(&service)
+}
+
+pub(super) fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 

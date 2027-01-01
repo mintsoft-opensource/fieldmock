@@ -12,6 +12,7 @@ use crate::protocol::http::check_path;
 use crate::protocol::mqtt::payload;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, transport};
 
+pub(crate) mod client;
 mod message;
 
 use message::*;
@@ -139,6 +140,7 @@ impl Server {
 
     fn log(&self, peer: SocketAddr, request: &[u8], response: Option<&[u8]>, summary: String, problem: Option<&'static str>) {
         self.ctx.log(Record {
+            unasked: summary.starts_with("notify "),
             peer: peer.to_string(),
             device: self.ctx.only(|device, _| device.id.clone()),
             request,

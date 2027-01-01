@@ -27,10 +27,11 @@ const INTERROGATED: u8 = 20;
 const UNKNOWN_TYPE: u8 = 44;
 const UNKNOWN_CAUSE: u8 = 45;
 const UNKNOWN_COMMON_ADDRESS: u8 = 46;
-const UNKNOWN_OBJECT: u8 = 47;
+pub const UNKNOWN_OBJECT: u8 = 47;
 const NEGATIVE: u8 = 0x40;
 
 const INVALID: u8 = 0x80;
+const NOT_TOPICAL: u8 = 0x40;
 const OVERFLOW: u8 = 0x01;
 const SELECT: u8 = 0x80;
 
@@ -48,7 +49,7 @@ pub struct Kind {
     id: u8,
     name: &'static str,
     shape: Shape,
-    command: bool,
+    pub command: bool,
     /// 시각이 붙은 형식이면 같은 값을 시각 없이 보내는 형식
     plain: Option<u8>,
 }
@@ -155,7 +156,10 @@ fn clamp(number: f64) -> (i16, u8) {
 
 /// 정보 요소와 품질. 정수 항목의 정규화 값은 16비트 원시 값 그대로다.
 fn element(bank: &Bank, point: &Point, shape: Shape) -> Vec<u8> {
-    let value = raw(bank, point);
+    encoded(&raw(bank, point), point, shape)
+}
+
+fn encoded(value: &Value, point: &Point, shape: Shape) -> Vec<u8> {
     let number = value.as_f64().unwrap_or(0.0);
     let measured = |(value, quality): (i16, u8)| {
         let [low, high] = value.to_le_bytes();
@@ -163,7 +167,7 @@ fn element(bank: &Bank, point: &Point, shape: Shape) -> Vec<u8> {
     };
     match shape {
         Shape::Single => vec![u8::from(value.as_bool().unwrap_or(false))],
-        Shape::Double => vec![match (&value, value.as_i128()) {
+        Shape::Double => vec![match (value, value.as_i128()) {
             (Value::Bool(on), _) => 1 + u8::from(*on),
             (_, Some(state @ 0..=3)) => state as u8,
             _ => INVALID,
@@ -401,10 +405,19 @@ pub fn handle(bank: &mut Bank, watch: &mut Watch, common: u16, asdu: &[u8]) -> A
 
 /// 명령의 정보 요소를 항목의 값으로 바꾼다. 선택(S/E = 1)과 정하지 않은 값은 `None`.
 fn commanded(shape: Shape, point: &Point, element: &[u8]) -> Option<Value> {
-    let qualifier = *element.last()?;
-    if qualifier & SELECT != 0 {
+    if element.last()? & SELECT != 0 {
         return None;
     }
+    let value = plain(shape, point, element)?;
+    match value {
+        Value::Float(number) => number.is_finite().then(|| physical(point, number)),
+        value => Some(value),
+    }
+}
+
+/// 정보 요소가 나타내는 값. 배율은 적용하지 않는다.
+fn plain(shape: Shape, point: &Point, element: &[u8]) -> Option<Value> {
+    let qualifier = *element.last()?;
     let number = match (shape, element) {
         (Shape::Single, _) => return Some(Value::Bool(qualifier & 1 != 0)),
         (Shape::Double, _) => {
@@ -422,7 +435,70 @@ fn commanded(shape: Shape, point: &Point, element: &[u8]) -> Option<Value> {
         (Shape::Float, &[a, b, c, d, _]) => widen(f32::from_le_bytes([a, b, c, d])),
         _ => return None,
     };
-    number.is_finite().then(|| physical(point, number))
+    Some(Value::Float(number))
+}
+
+/// 제어국이 보내는 읽기 명령
+pub fn read_request(common: u16, address: u32) -> Vec<u8> {
+    let [low, high] = common.to_le_bytes();
+    [&[C_RD_NA_1, 1, REQUEST, 0, low, high], &address.to_le_bytes()[..3]].concat()
+}
+
+/// 제어국이 보내는 명령. 값이 형식에 담기지 않으면 `None`.
+pub fn command(common: u16, point: &Point, value: &Value) -> Option<Vec<u8>> {
+    let (kind, address) = parse(&point.at).ok().filter(|(kind, _)| kind.command)?;
+    let element = encoded(value, point, kind.shape);
+    let fits = match kind.shape {
+        Shape::Single => true,
+        Shape::Double => matches!(element[..], [1 | 2]),
+        _ => element.last() == Some(&0),
+    };
+    let object = object(address, &element, None);
+    fits.then(|| pack(kind.id, ACTIVATION, 0, common, &[object]).concat())
+}
+
+/// 요청의 답이면 받아들였는지, 거절했으면 전송 원인. 다른 요청의 것이면 `None`.
+pub fn reply(request: &[u8], asdu: &[u8]) -> Option<Result<(), u8>> {
+    let same = request.get(6..9)? == asdu.get(6..9)? && request[4..6] == asdu[4..6];
+    let cause = asdu[2] & 0x3f;
+    if !same {
+        return None;
+    }
+    match cause {
+        UNKNOWN_TYPE..=UNKNOWN_OBJECT if asdu[0] == request[0] => Some(Err(cause)),
+        REQUEST if request[0] == C_RD_NA_1 && asdu[0] != C_RD_NA_1 => Some(Ok(())),
+        ACTIVATION_CON if asdu[0] == request[0] => Some(if asdu[2] & NEGATIVE == 0 { Ok(()) } else { Err(cause) }),
+        _ => None,
+    }
+}
+
+/// 읽기 명령의 답에서 값을 꺼낸다. 시각은 있어도 없어도 된다.
+/// 기기가 이 값을 믿을 수 없다고 표시했으면 그 이유
+pub fn doubt(asdu: &[u8]) -> Option<&'static str> {
+    let found = KINDS.iter().find(|kind| kind.id == asdu[0])?;
+    let (at, measured) = match found.shape {
+        Shape::Single | Shape::Double => (0, false),
+        Shape::Normalized | Shape::Scaled => (2, true),
+        Shape::Float => (4, true),
+    };
+    match *asdu.get(HEADER + 3 + at)? {
+        quality if quality & INVALID != 0 => Some("INVALID"),
+        quality if quality & NOT_TOPICAL != 0 => Some("NOT TOPICAL"),
+        quality if measured && quality & OVERFLOW != 0 => Some("OVERFLOW"),
+        _ => None,
+    }
+}
+
+pub fn value(asdu: &[u8], point: &Point) -> Option<Value> {
+    let (wanted, _) = parse(&point.at).ok()?;
+    let found = KINDS.iter().find(|kind| kind.id == asdu[0])?;
+    let size = match found.shape {
+        Shape::Single | Shape::Double => 1,
+        Shape::Normalized | Shape::Scaled => 3,
+        Shape::Float => 5,
+    };
+    let element = asdu.get(HEADER + 3..HEADER + 3 + size)?;
+    (found.shape == wanted.shape).then(|| plain(found.shape, point, element))?
 }
 
 /// 명령과 주소가 같은 감시 항목이 있으면 같은 값으로 바꾸고 귀환 정보로 보낸다.

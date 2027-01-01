@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -200,4 +202,75 @@ async fn wrong_settings_are_refused_at_start() {
         .await
         .unwrap_err();
     assert!(error.contains("t2 must be shorter than t1"), "{error}");
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_commands() {
+    let port = free_tcp_port();
+    let fixed = |value: Json| json!({"kind": "fixed", "value": value});
+    let map = json!({"id": "rtu", "name": "RTU", "family": "iec104", "points": [
+        {"name": "running", "at": "M_SP_TB_1:100", "type": "bool", "source": fixed(json!(true))},
+        {"name": "breaker", "at": "M_DP_NA_1:101", "type": "bool", "source": fixed(json!(true))},
+        {"name": "load", "at": "M_ME_NA_1:102", "type": "float32", "source": fixed(json!(-0.5))},
+        {"name": "level", "at": "M_ME_TE_1:103", "type": "int16", "scale": 0.1, "source": fixed(json!(-12.3))},
+        {"name": "flow", "at": "M_ME_NC_1:104", "type": "float32", "source": fixed(json!(12.4))},
+        {"name": "wave", "at": "M_ME_NC_1:105", "type": "float32", "source": {"kind": "saw", "min": 0, "max": 100, "periodSec": 1}},
+        {"name": "start", "at": "C_SC_NA_1:200", "type": "bool"},
+        {"name": "trip", "at": "C_DC_NA_1:201", "type": "bool"},
+        {"name": "ratioSet", "at": "C_SE_NA_1:202", "type": "float32"},
+        {"name": "countSet", "at": "C_SE_NB_1:203", "type": "int32"},
+        {"name": "speedSet", "at": "C_SE_NC_1:204", "type": "float32"},
+        {"name": "locked", "at": "C_SC_NA_1:205", "type": "bool", "access": "r"}
+    ]});
+    // 받은 것을 확인하지 않거나 시험 프레임에 답하지 않으면 몇 초 만에 끊는 기기
+    let options = json!({"commonAddress": 9, "k": 2, "t1": 2, "t2": 1, "t3": 1});
+    let (dir, engine) = running(map, json!({"protocol": "iec104", "port": port, "options": options})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("running", "true"),
+        ("breaker", "true"),
+        ("load", "-0.5"),
+        ("level", "-12.3"),
+        ("flow", "12.4"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let local = poll.client.local().map(String::from);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    for (name, value) in [
+        ("start", "true"),
+        ("trip", "true"),
+        ("ratioSet", "0.25"),
+        ("countSet", "-300"),
+        ("speedSet", "7.75"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert!(!poll.readable(&poll.points()[index]) && poll.writable(&poll.points()[index]));
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        let held = call(&engine, "read_points", json!({"id": "d1"})).await;
+        let point = held["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|point| point["name"] == name)
+            .unwrap();
+        assert_eq!(point["text"], value, "{name}");
+    }
+    assert_eq!(poll.client.local().map(String::from), local, "the connection was lost while idle");
+    // 확인 신호와 자발 전송은 세지 않는다. 읽기 다섯, 명령 다섯이다
+    let clients = call(&engine, "get_clients", json!({"id": "d1"})).await;
+    assert_eq!(clients["clients"][0]["requests"], 10, "{clients}");
+    let flow = &poll.points()[poll.find("flow").unwrap()];
+    assert!(poll.readable(flow) && !poll.unlockable(flow));
+    let locked = poll.find("locked").unwrap();
+    assert_eq!(poll.write(locked, vec![1]).await.err(), Some(Failure::Exception(7)));
+    let count = poll.find("countSet").unwrap();
+    let raw = poll.encode(count, "70000").unwrap();
+    assert_eq!(poll.write(count, raw).await.err(), Some(Failure::WrongType));
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

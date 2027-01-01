@@ -1,6 +1,8 @@
 //! DNP3 종국을 소켓으로 확인한다. 애플리케이션 바이트는 IEEE 1815 의 배치를 보고 손으로 적었고
 //! 링크 프레임은 이 파일의 별도 구현으로 만들고 푼다.
 
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
@@ -221,4 +223,56 @@ async fn broken_input_is_skipped() {
     drop(cut);
     let mut next = Master::new(port).await;
     next.expect("C0 01 3C 02 06", "C0 81 80 00").await;
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let fixed = |value: Json| json!({"kind": "fixed", "value": value});
+    let port = free_tcp_port();
+    let map = json!({"id": "rtu", "name": "RTU", "family": "dnp3", "points": [
+        {"name": "level", "at": "AI:0", "type": "float32", "source": fixed(json!(12.4))},
+        {"name": "depth", "at": "AI:300", "type": "int16", "scale": 0.1, "source": fixed(json!(-12.3))},
+        {"name": "precise", "at": "AI:3", "type": "float64", "source": fixed(json!(0.1))},
+        {"name": "alarm", "at": "BI:7", "type": "bool", "source": fixed(json!(true))},
+        {"name": "count", "at": "CTR:0", "type": "uint32", "source": fixed(json!(4_000_000_000u32))},
+        {"name": "running", "at": "BO:2", "type": "bool", "source": fixed(json!(true))},
+        {"name": "small", "at": "AO:1", "type": "int16"},
+        {"name": "wide", "at": "AO:400", "type": "int32"},
+        {"name": "single", "at": "AO:2", "type": "float32"},
+        {"name": "double", "at": "AO:3", "type": "float64"},
+        {"name": "sealed", "at": "BO:3", "type": "bool", "access": "r"}
+    ]});
+    let (dir, engine) = running(map, json!({"protocol": "dnp3", "port": port, "options": {"address": 1}})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("level", "12.4"),
+        ("depth", "-12.3"),
+        ("precise", "0.1"),
+        ("alarm", "true"),
+        ("count", "4000000000"),
+        ("running", "true"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for (name, value) in [
+        ("running", "false"),
+        ("small", "-300"),
+        ("wide", "-70000"),
+        ("single", "7.7"),
+        ("double", "0.123456789"),
+    ] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let can = |name: &str| poll.unlockable(&poll.points()[poll.find(name).unwrap()]);
+    assert!(!can("level") && !can("alarm") && !can("count") && can("sealed"));
+    let sealed = poll.find("sealed").unwrap();
+    assert_eq!(poll.write(sealed, vec![1]).await.err(), Some(Failure::Exception(9)));
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

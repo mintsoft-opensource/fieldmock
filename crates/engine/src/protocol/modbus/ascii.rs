@@ -9,7 +9,7 @@ use crate::protocol::transport::{Stream, serve_stream};
 use crate::protocol::{Context, Meta, Protocol, Starting, Support};
 
 /// `:` + 255바이트(국번, PDU, LRC)의 16진수 + CR LF
-const MAX_FRAME: usize = 513;
+pub(crate) const MAX_FRAME: usize = 513;
 
 pub struct Ascii;
 
@@ -71,7 +71,7 @@ fn parse(bytes: &[u8]) -> Step {
 }
 
 /// 국번과 PDU. 16진수가 아니거나 LRC 가 틀리면 `None`.
-fn open(frame: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn open(frame: &[u8]) -> Option<Vec<u8>> {
     let digits = frame.strip_prefix(b":")?.strip_suffix(b"\r\n")?;
     let digit = |byte: u8| char::from(byte).to_digit(16).map(|digit| digit as u8);
     if digits.len() % 2 != 0 {
@@ -85,7 +85,7 @@ fn open(frame: &[u8]) -> Option<Vec<u8>> {
     (body.len() >= 2 && lrc(&body) == check).then_some(body)
 }
 
-fn seal(body: &[u8]) -> Vec<u8> {
+pub(crate) fn seal(body: &[u8]) -> Vec<u8> {
     let digits: String = body.iter().chain(&[lrc(body)]).map(|byte| format!("{byte:02X}")).collect();
     format!(":{digits}\r\n").into_bytes()
 }

@@ -11,6 +11,7 @@ pub mod broker;
 pub mod client;
 pub mod codec;
 pub mod payload;
+pub(crate) mod reader;
 
 use client::App;
 use codec::{Connect, Message};

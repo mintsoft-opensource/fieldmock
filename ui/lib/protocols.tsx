@@ -41,6 +41,8 @@ export interface Protocol {
 
 export const MODBUS = 'modbus';
 export const DEFAULT_PROTOCOL = 'modbus-tcp';
+/** 앱이 클라이언트가 되어 접속할 수 있는 프로토콜. 엔진의 `poll::TALKS` 와 같다 */
+export const TALKS = [DEFAULT_PROTOCOL, 'modbus-rtu', 'modbus-ascii', 's7', 'mc', 'fins', 'mewtocol', 'ads', 'enip', 'opcua', 'bacnet', 'iec104', 'mqtt', 'http', 'coap', 'dnp3', 'dlt645', 'cjt188', 'iec61850', 'mtconnect', 'custom-tcp', 'custom-udp', 'toledo', 'dlt698', 'gdw1376', 'sl651', 'sparkplug', 'focas', 'open-protocol', 'dds', 'gb28181'];
 export const SERIAL_KEYS = ['serial', 'baud', 'dataBits', 'parity', 'stopBits'];
 
 const Context = createContext<Protocol[]>([]);

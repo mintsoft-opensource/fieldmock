@@ -223,6 +223,7 @@ impl Broker {
                 device: self.ctx.only(|device, _| device.id.clone()),
                 request,
                 response,
+                unasked: summary.starts_with("CONNECT") || summary == "UNSUBSCRIBE",
                 summary,
                 problem,
                 ..Record::default()

@@ -10,6 +10,7 @@ use crate::bank::Slot;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
+pub(crate) mod client;
 mod session;
 mod symbols;
 
@@ -63,7 +64,7 @@ impl Protocol for Ads {
     }
 }
 
-fn net_id(device: &DeviceConfig) -> Result<[u8; 6], String> {
+pub(crate) fn net_id(device: &DeviceConfig) -> Result<[u8; 6], String> {
     let text = device.text("netId").unwrap_or("127.0.0.1.1.1");
     let parts: Option<Vec<u8>> = text.split('.').map(|part| part.parse().ok()).collect();
     parts

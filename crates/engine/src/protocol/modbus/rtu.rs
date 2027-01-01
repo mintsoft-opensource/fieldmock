@@ -119,12 +119,12 @@ fn parse(bytes: &[u8]) -> Step {
     }
 }
 
-fn seal(body: &[u8]) -> Vec<u8> {
+pub(crate) fn seal(body: &[u8]) -> Vec<u8> {
     [body, &crc(body).to_le_bytes()].concat()
 }
 
 /// CRC-16/MODBUS. CRC 까지 붙은 온전한 프레임이면 0 이 된다.
-fn crc(bytes: &[u8]) -> u16 {
+pub(crate) fn crc(bytes: &[u8]) -> u16 {
     crcs(bytes).last().unwrap_or(0xffff)
 }
 

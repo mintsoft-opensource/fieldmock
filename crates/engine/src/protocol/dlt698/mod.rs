@@ -15,6 +15,7 @@ use crate::bank::Slot;
 use crate::workspace::DeviceConfig;
 
 mod apdu;
+pub mod client;
 pub mod clock;
 mod data;
 mod frame;
@@ -165,6 +166,7 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, links: Option<&mut Links>, li
             problem: id.is_none().then_some("unknownUnit").or(result.is_none().then_some("malformed")),
             device: id,
             request: bytes,
+            unasked: true,
             summary: "LINK response".into(),
             exception: result.filter(|result| *result != 0),
             ..Record::default()
@@ -184,6 +186,7 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, links: Option<&mut Links>, li
         (device.id.clone(), frame.reply(&own(device), reply).build(), error)
     });
     ctx.log(Record {
+        unasked: false,
         peer: peer.into(),
         unit: 0,
         device: done.as_ref().map(|(id, _, _)| id.clone()),
@@ -234,6 +237,7 @@ async fn keep_alive(stream: &mut dyn Stream, peer: &str, ctx: &Context, links: &
             peer: peer.into(),
             device: Some(device.id),
             request: &bytes,
+            unasked: true,
             summary: if kind == apdu::LOGIN { "LINK login" } else { "LINK heartbeat" }.into(),
             ..Record::default()
         });

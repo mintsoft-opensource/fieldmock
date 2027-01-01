@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, free_udp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -238,4 +240,82 @@ async fn tcp_gives_out_node_addresses_before_it_answers() {
         );
     }
     assert_eq!(exchange(&mut first, read, 32).await, answer);
+}
+
+/// 요청은 W342 5-3-2 절의 필드 표와 같은 순서다. 서버 쪽은 fins 패키지로 확인한다(`tests/interop/fins.py`).
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    for transport in ["udp", "tcp"] {
+        let port = if transport == "udp" { free_udp_port() } else { free_tcp_port() };
+        let mut map = plc();
+        let more = json!([
+            {"name": "half", "at": "D60", "type": "uint8", "byte": "high"},
+            {"name": "label", "at": "D70", "type": "string", "length": 5},
+            fixed("ratio", "H10", "float64", json!(-0.125)),
+            fixed("lamp", "D50.10", "bool", json!(true)),
+            fixed("bell", "D50.11", "bool", json!(false)),
+        ]);
+        map["points"].as_array_mut().unwrap().extend(more.as_array().unwrap().clone());
+        let device = json!({"protocol": "fins", "port": port, "options": {"node": 5, "transport": transport}});
+        let (dir, engine) = running(map, device).await;
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        for (name, value) in [
+            ("speed", "4660"),
+            ("total", "16909060"),
+            ("ratio", "-0.125"),
+            ("run", "true"),
+            ("alarm", "false"),
+            ("work", "2571"),
+            ("aux", "9"),
+            ("extended", "3085"),
+            ("high", "3599"),
+        ] {
+            let index = poll.find(name).unwrap();
+            assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{transport} {name}");
+        }
+        let run = poll.find("run").unwrap();
+        poll.read(run).await.unwrap();
+        let sent = &poll.frames[0].0;
+        let sent = if transport == "tcp" {
+            // PLC 가 접속할 때 클라이언트에 준 번호
+            assert_eq!(sent[..16], bytes("46494E53 0000001A 00000002 00000000"));
+            assert_eq!(sent[16 + 7], 239);
+            &sent[16..]
+        } else {
+            assert_eq!(sent[7], 1);
+            &sent[..]
+        };
+        assert_eq!(sent[..7], bytes("80 00 02 00 05 00 00"));
+        assert_eq!(sent[10..], bytes("01 01 30 00 0A 03 00 01"));
+
+        for (name, value) in [
+            ("speed", "7"),
+            ("total", "4000000000"),
+            ("ratio", "2.5"),
+            ("half", "9"),
+            ("label", "hello"),
+            ("run", "false"),
+            ("bell", "true"),
+            ("high", "1"),
+        ] {
+            let index = poll.find(name).unwrap();
+            let raw = poll.encode(index, value).unwrap();
+            poll.write(index, raw).await.unwrap();
+            assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{transport} {name}");
+        }
+        // 비트 하나를 써도 같은 워드의 다른 비트는 남는다
+        let lamp = poll.find("lamp").unwrap();
+        assert_eq!(poll.read(lamp).await.unwrap().value.to_string(), "true");
+
+        let serial = poll.find("serial").unwrap();
+        assert_eq!(poll.write(serial, vec![1]).await.err(), Some(Failure::Exception(0x2101)));
+        // A0-A447 은 맵에서 허용해도 쓸 수 없다
+        let aux = poll.find("aux").unwrap();
+        assert!(!poll.unlockable(&poll.points()[aux]) && poll.unlockable(&poll.points()[serial]));
+
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_ok(), "{transport}");
+    }
 }

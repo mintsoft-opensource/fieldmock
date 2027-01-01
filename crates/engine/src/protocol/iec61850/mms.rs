@@ -15,9 +15,9 @@ const PAGE: usize = 200;
 
 /// `DataAccessError` (ISO 9506-2 14.3)
 const ACCESS_DENIED: u8 = 3;
-const TYPE_INCONSISTENT: u8 = 7;
+pub const TYPE_INCONSISTENT: u8 = 7;
 const ACCESS_UNSUPPORTED: u8 = 9;
-const NON_EXISTENT: u8 = 10;
+pub const NON_EXISTENT: u8 = 10;
 const VALUE_INVALID: u8 = 11;
 
 /// 응답과 로그에 남길 내용

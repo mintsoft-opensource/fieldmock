@@ -181,12 +181,16 @@ fn read_map(path: &Path, id: &str) -> Result<Entry, String> {
         return Err("the file name must use lowercase letters, digits, - or _".into());
     }
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).map_err(|error| error.to_string())?;
-    let doc = MapDoc::from_json(to_json(value)?)?;
+    let doc = parse_map(&text)?;
     if doc.id() != id {
         return Err(format!("the file name is {id} but the id inside is {}", doc.id()));
     }
     Ok(Entry { doc, rev: revision(&text) })
+}
+
+pub(crate) fn parse_map(text: &str) -> Result<MapDoc, String> {
+    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).map_err(|error| error.to_string())?;
+    MapDoc::from_json(to_json(value)?)
 }
 
 /// YAML 은 숫자 키(`labels: { 0: 정지 }`)를 허용하므로 문자열 키로 바꾼다.

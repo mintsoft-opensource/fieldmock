@@ -5,6 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, running};
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -146,4 +147,52 @@ async fn bad_settings_are_refused() {
             .await;
         assert!(saved.is_err(), "{options}");
     }
+}
+
+#[tokio::test]
+async fn the_built_in_client_waits_for_the_terminal_and_reads() {
+    let target = format!("127.0.0.1:{}", free_tcp_port());
+    let mut serving = device(free_tcp_port());
+    serving["options"]["tariffs"] = json!(1);
+    let dialing = json!({"protocol": "gdw1376", "options": {"target": target, "area": "4403", "terminal": 4, "heartbeatSec": 5}});
+    for device in [serving, dialing] {
+        let (dir, engine) = running(map(), device.clone()).await;
+        for (point, value) in [("power", -12.5), ("voltage", 230.1), ("energy", 2412.95)] {
+            call(&engine, "write_point", json!({"device": "d1", "point": point, "value": value})).await;
+        }
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        for (index, want) in ["-12.5", "230.1", "2412.95"].into_iter().enumerate() {
+            let read = poll.read(index).await.map(|read| read.value.to_string());
+            assert_eq!(read.as_deref(), Ok(want), "{device}");
+            assert!(!poll.unlockable(&poll.points()[index]));
+        }
+        let clients = call(&engine, "get_clients", json!({"id": "d1"})).await;
+        assert_eq!(clients["clients"][0]["requests"].as_u64(), Some(3), "{clients}");
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_ok(), "{device}");
+    }
+}
+
+/// 맵마다 접속할 곳의 기본값이 같아 단말 둘이 한 포트로 온다
+#[tokio::test]
+async fn two_terminals_that_dial_the_same_address_are_told_apart() {
+    let target = format!("127.0.0.1:{}", free_tcp_port());
+    let options = |terminal: u16| json!({"target": target, "area": "4403", "terminal": terminal});
+    let (dir, engine) = running(map(), json!({"protocol": "gdw1376", "options": options(4)})).await;
+    let mut other = map();
+    other["id"] = json!("other");
+    call(&engine, "save_map", json!({"create": true, "map": other})).await;
+    let second = json!({"id": "d2", "name": "D2", "map": "other", "protocol": "gdw1376", "options": options(5)});
+    call(&engine, "save_device", json!({"create": true, "device": second})).await;
+    call(&engine, "start_device", json!({"id": "d2"})).await;
+    for (device, value) in [("d1", 1.5), ("d2", 2.5)] {
+        call(&engine, "write_point", json!({"device": device, "point": "power", "value": value})).await;
+    }
+    let mut one = Poll::open(dir.path(), "d1", None).unwrap();
+    let mut two = Poll::open(dir.path(), "d2", None).unwrap();
+    let (first, second) = tokio::join!(one.read(0), two.read(0));
+    assert_eq!(first.map(|read| read.value.to_string()), Ok("1.5".into()));
+    assert_eq!(second.map(|read| read.value.to_string()), Ok("2.5".into()));
 }

@@ -1,0 +1,97 @@
+# SunSpec 모델 1(공통)과 103(3상 인버터)의 배치. 50kW 인버터이고 10분을 하루로 보고 발전한다
+schema: 1
+id: solar-inverter
+name: 태양광 인버터 예시 (SunSpec)
+notation: zero
+unmapped: error
+order: ABCD
+points:
+  - { name: sunspec_id, area: holding, address: 40000, type: string, length: 4, access: r, description: SunSpec 표식, source: { kind: fixed, value: SunS } }
+  - { name: common_model, area: holding, address: 40002, type: uint16, access: r, description: 공통 모델 번호, source: { kind: fixed, value: 1 } }
+  - { name: common_length, area: holding, address: 40003, type: uint16, access: r, description: 공통 모델 길이, source: { kind: fixed, value: 66 } }
+  - { name: manufacturer, area: holding, address: 40004, type: string, length: 32, access: r, description: 제조사, source: { kind: fixed, value: FieldMock } }
+  - { name: model, area: holding, address: 40020, type: string, length: 32, access: r, description: 모델, source: { kind: fixed, value: PV-50K } }
+  - { name: options, area: holding, address: 40036, type: string, length: 16, access: r, description: 옵션 }
+  - { name: version, area: holding, address: 40044, type: string, length: 16, access: r, description: 펌웨어 버전, source: { kind: fixed, value: "1.0.0" } }
+  - { name: serial_number, area: holding, address: 40052, type: string, length: 32, access: r, description: 일련번호, source: { kind: fixed, value: FM-PV-0001 } }
+  - { name: device_address, area: holding, address: 40068, type: uint16, access: r, description: 기기 주소, source: { kind: fixed, value: 1 } }
+  - { name: pad, area: holding, address: 40069, type: int16, access: r, description: 빈 칸, source: { kind: fixed, value: -32768 } }
+  - { name: inverter_model, area: holding, address: 40070, type: uint16, access: r, description: 인버터 모델 번호(3상), source: { kind: fixed, value: 103 } }
+  - { name: inverter_length, area: holding, address: 40071, type: uint16, access: r, description: 인버터 모델 길이, source: { kind: fixed, value: 50 } }
+  - { name: ac_current, area: holding, address: 40072, type: uint16, scale: 0.1, unit: A, access: r, description: 교류 전류 합계, source: { kind: sine, min: 0, max: 228.4, periodSec: 600 } }
+  - { name: ac_current_a, area: holding, address: 40073, type: uint16, scale: 0.1, unit: A, access: r, description: A상 전류, source: { kind: sine, min: 0, max: 76.1, periodSec: 600 } }
+  - { name: ac_current_b, area: holding, address: 40074, type: uint16, scale: 0.1, unit: A, access: r, description: B상 전류, source: { kind: sine, min: 0, max: 76.1, periodSec: 600 } }
+  - { name: ac_current_c, area: holding, address: 40075, type: uint16, scale: 0.1, unit: A, access: r, description: C상 전류, source: { kind: sine, min: 0, max: 76.1, periodSec: 600 } }
+  - { name: ac_current_sf, area: holding, address: 40076, type: int16, access: r, description: 교류 전류 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: voltage_ab, area: holding, address: 40077, type: uint16, scale: 0.1, unit: V, access: r, description: AB 선간 전압, source: { kind: walk, min: 379, max: 383, step: 0.2 } }
+  - { name: voltage_bc, area: holding, address: 40078, type: uint16, scale: 0.1, unit: V, access: r, description: BC 선간 전압, source: { kind: walk, min: 379, max: 383, step: 0.2 } }
+  - { name: voltage_ca, area: holding, address: 40079, type: uint16, scale: 0.1, unit: V, access: r, description: CA 선간 전압, source: { kind: walk, min: 379, max: 383, step: 0.2 } }
+  - { name: voltage_an, area: holding, address: 40080, type: uint16, scale: 0.1, unit: V, access: r, description: A상 전압, source: { kind: walk, min: 219, max: 221, step: 0.2 } }
+  - { name: voltage_bn, area: holding, address: 40081, type: uint16, scale: 0.1, unit: V, access: r, description: B상 전압, source: { kind: walk, min: 219, max: 221, step: 0.2 } }
+  - { name: voltage_cn, area: holding, address: 40082, type: uint16, scale: 0.1, unit: V, access: r, description: C상 전압, source: { kind: walk, min: 219, max: 221, step: 0.2 } }
+  - { name: voltage_sf, area: holding, address: 40083, type: int16, access: r, description: 교류 전압 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: ac_power, area: holding, address: 40084, type: int16, scale: 10, unit: W, access: r, description: 발전 전력, source: { kind: sine, min: 0, max: 50000, periodSec: 600 } }
+  - { name: ac_power_sf, area: holding, address: 40085, type: int16, access: r, description: 발전 전력 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: frequency, area: holding, address: 40086, type: uint16, scale: 0.01, unit: Hz, access: r, description: 주파수, source: { kind: walk, min: 59.95, max: 60.05, step: 0.01 } }
+  - { name: frequency_sf, area: holding, address: 40087, type: int16, access: r, description: 주파수 배율(10의 지수), source: { kind: fixed, value: -2 } }
+  - { name: apparent_power, area: holding, address: 40088, type: int16, scale: 10, unit: VA, access: r, description: 피상 전력, source: { kind: sine, min: 0, max: 50250, periodSec: 600 } }
+  - { name: apparent_power_sf, area: holding, address: 40089, type: int16, access: r, description: 피상 전력 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: reactive_power, area: holding, address: 40090, type: int16, scale: 10, unit: var, access: r, description: 무효 전력, source: { kind: sine, min: 0, max: 5010, periodSec: 600 } }
+  - { name: reactive_power_sf, area: holding, address: 40091, type: int16, access: r, description: 무효 전력 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: power_factor, area: holding, address: 40092, type: int16, scale: 0.1, unit: '%', access: r, description: 역률, source: { kind: fixed, value: 99.5 } }
+  - { name: power_factor_sf, area: holding, address: 40093, type: int16, access: r, description: 역률 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: energy_total, area: holding, address: 40094, type: uint32, unit: Wh, access: r, description: 누적 발전량, source: { kind: counter, min: 125000000, max: 4294967295, step: 2 } }
+  - { name: energy_total_sf, area: holding, address: 40096, type: int16, access: r, description: 누적 발전량 배율(10의 지수), source: { kind: fixed, value: 0 } }
+  - { name: dc_current, area: holding, address: 40097, type: uint16, scale: 0.1, unit: A, access: r, description: 직류 전류, source: { kind: sine, min: 0, max: 79.7, periodSec: 600 } }
+  - { name: dc_current_sf, area: holding, address: 40098, type: int16, access: r, description: 직류 전류 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: dc_voltage, area: holding, address: 40099, type: uint16, scale: 0.1, unit: V, access: r, description: 직류 전압, source: { kind: walk, min: 638, max: 642, step: 0.3 } }
+  - { name: dc_voltage_sf, area: holding, address: 40100, type: int16, access: r, description: 직류 전압 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: dc_power, area: holding, address: 40101, type: int16, scale: 10, unit: W, access: r, description: 직류 전력, source: { kind: sine, min: 0, max: 51000, periodSec: 600 } }
+  - { name: dc_power_sf, area: holding, address: 40102, type: int16, access: r, description: 직류 전력 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: temp_cabinet, area: holding, address: 40103, type: int16, scale: 0.1, unit: °C, access: r, description: 함체 온도, source: { kind: sine, min: 25, max: 45, periodSec: 600 } }
+  - { name: temp_heatsink, area: holding, address: 40104, type: int16, scale: 0.1, unit: °C, access: r, description: 방열판 온도, source: { kind: sine, min: 28, max: 62, periodSec: 600 } }
+  - { name: temp_transformer, area: holding, address: 40105, type: int16, access: r, description: 변압기 온도(없음), source: { kind: fixed, value: -32768 } }
+  - { name: temp_other, area: holding, address: 40106, type: int16, access: r, description: 기타 온도(없음), source: { kind: fixed, value: -32768 } }
+  - { name: temp_sf, area: holding, address: 40107, type: int16, access: r, description: 온도 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - name: operating_state
+    area: holding
+    address: 40108
+    type: uint16
+    access: r
+    description: 운전 상태
+    source: { kind: fixed, value: 4 }
+    bits:
+      - { name: state, bit: 0, width: 4, labels: { 1: 꺼짐, 2: 야간 대기, 3: 기동 중, 4: 발전 중, 5: 출력 제한, 6: 정지 중, 7: 고장, 8: 대기 } }
+  - { name: vendor_state, area: holding, address: 40109, type: uint16, access: r, description: 제조사 상태, source: { kind: fixed, value: 0 } }
+  - { name: event_high, area: holding, address: 40110, type: uint16, access: r, description: 고장 코드 위쪽 16비트(예약), source: { kind: fixed, value: 0 } }
+  - name: event
+    area: holding
+    address: 40111
+    type: uint16
+    access: r
+    description: 고장 코드
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: ground_fault, bit: 0 }
+      - { name: dc_over_volt, bit: 1 }
+      - { name: ac_disconnect, bit: 2 }
+      - { name: dc_disconnect, bit: 3 }
+      - { name: grid_disconnect, bit: 4 }
+      - { name: cabinet_open, bit: 5 }
+      - { name: manual_shutdown, bit: 6 }
+      - { name: over_temp, bit: 7 }
+      - { name: over_frequency, bit: 8 }
+      - { name: under_frequency, bit: 9 }
+      - { name: ac_over_volt, bit: 10 }
+      - { name: ac_under_volt, bit: 11 }
+      - { name: blown_string_fuse, bit: 12 }
+      - { name: under_temp, bit: 13 }
+      - { name: memory_loss, bit: 14 }
+      - { name: hw_test_failure, bit: 15 }
+  - { name: event_2, area: holding, address: 40112, type: uint32, access: r, description: 고장 코드 2(예약), source: { kind: fixed, value: 0 } }
+  - { name: vendor_event_1, area: holding, address: 40114, type: uint32, access: r, description: 제조사 고장 코드 1, source: { kind: fixed, value: 0 } }
+  - { name: vendor_event_2, area: holding, address: 40116, type: uint32, access: r, description: 제조사 고장 코드 2, source: { kind: fixed, value: 0 } }
+  - { name: vendor_event_3, area: holding, address: 40118, type: uint32, access: r, description: 제조사 고장 코드 3, source: { kind: fixed, value: 0 } }
+  - { name: vendor_event_4, area: holding, address: 40120, type: uint32, access: r, description: 제조사 고장 코드 4, source: { kind: fixed, value: 0 } }
+  - { name: end_model, area: holding, address: 40122, type: uint16, access: r, description: 끝 표식, source: { kind: fixed, value: 65535 } }
+  - { name: end_length, area: holding, address: 40123, type: uint16, access: r, description: 끝 길이, source: { kind: fixed, value: 0 } }

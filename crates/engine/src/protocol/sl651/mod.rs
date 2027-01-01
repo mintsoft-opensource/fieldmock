@@ -15,6 +15,7 @@ use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting,
 use crate::bank::{Bank, Slot};
 use crate::workspace::DeviceConfig;
 
+pub mod client;
 mod element;
 mod frame;
 
@@ -332,7 +333,9 @@ async fn dial(ctx: Context, target: String) {
     };
     let mut station = Station::new(now);
     loop {
+        // 중심국이 붙들어 둔 접속이 끊기면 보고할 때를 기다리지 않고 다시 붙는다
         let wanted = station.pending.is_some()
+            || station.online
             || ctx
                 .only(|device, bank| station.due(device, bank, clock::now(device)).is_some())
                 .unwrap_or(false);
@@ -341,8 +344,11 @@ async fn dial(ctx: Context, target: String) {
             if let Some(pending) = &mut station.pending {
                 pending.due = Instant::now();
             }
-            let _ = serve(&mut stream, &target, &ctx, &mut station).await;
-            station.online = false;
+            if station.online {
+                station.alive = Instant::now();
+            }
+            let ended = serve(&mut stream, &target, &ctx, &mut station).await;
+            station.online &= ended.is_err_and(|error| error.kind() != ErrorKind::TimedOut);
         }
         sleep(Duration::from_secs(1)).await;
     }
@@ -368,6 +374,7 @@ async fn send(stream: &mut TcpStream, peer: &str, ctx: &Context, bytes: &[u8], n
         peer: peer.into(),
         device: ctx.only(|device, _| device.id.clone()),
         request: bytes,
+        unasked: true,
         summary: format!("{function:02X} {}{note}", name(function)),
         ..Record::default()
     });
@@ -439,6 +446,7 @@ fn receive(bytes: &[u8], peer: &str, ctx: &Context, station: &mut Station) -> (O
         let serial = down.body.first_chunk().map(|serial| u16::from_be_bytes(*serial));
         if matches!(down.end, frame::EOT | frame::ESC) {
             record.summary.push_str(" confirmed");
+            record.unasked = true;
             let expected = |pending: &Pending| pending.function == down.function && Some(pending.serial) == serial;
             if station.pending.as_ref().is_some_and(expected) {
                 station.pending = None;

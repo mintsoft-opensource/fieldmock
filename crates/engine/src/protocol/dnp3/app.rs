@@ -9,22 +9,22 @@ use super::link::MAX_FRAGMENT;
 use crate::bank::Bank;
 use crate::protocol::iec104::{physical, raw, widen};
 
-const FIR: u8 = 0x80;
-const FIN: u8 = 0x40;
-const CON: u8 = 0x20;
+pub const FIR: u8 = 0x80;
+pub const FIN: u8 = 0x40;
+pub const CON: u8 = 0x20;
 
-const CONFIRM: u8 = 0;
-const READ: u8 = 1;
+pub const CONFIRM: u8 = 0;
+pub const READ: u8 = 1;
 const WRITE: u8 = 2;
 const SELECT: u8 = 3;
 const OPERATE: u8 = 4;
-const DIRECT_OPERATE: u8 = 5;
+pub const DIRECT_OPERATE: u8 = 5;
 const DIRECT_OPERATE_NO_REPLY: u8 = 6;
-const RESPONSE: u8 = 129;
+pub const RESPONSE: u8 = 129;
 
 const BROADCAST: u8 = 0x01;
 const DEVICE_RESTART: u8 = 0x80;
-const NO_FUNCTION: u8 = 0x01;
+pub const NO_FUNCTION: u8 = 0x01;
 const OBJECT_UNKNOWN: u8 = 0x02;
 const PARAMETER_ERROR: u8 = 0x04;
 
@@ -36,6 +36,7 @@ const NOT_AUTHORIZED: u8 = 9;
 const OUT_OF_RANGE: u8 = 12;
 
 const ONLINE: u8 = 0x01;
+const COMM_LOST: u8 = 0x04;
 const OVER_RANGE: u8 = 0x20;
 const STATE: u8 = 0x80;
 
@@ -68,6 +69,10 @@ impl Kind {
 
     pub fn name(self) -> &'static str {
         self.row().1
+    }
+
+    pub fn is_output(self) -> bool {
+        matches!(self, Kind::BinaryOutput | Kind::AnalogOutput)
     }
 
     fn group(self) -> u8 {
@@ -569,6 +574,105 @@ fn operate(bank: &mut Bank, group: u8, variation: u8, index: u16, body: &[u8], e
     match execute {
         true if bank.set(&point.name, &value).is_err() => NOT_AUTHORIZED,
         _ => SUCCESS,
+    }
+}
+
+/// 주국이 보내는 읽기 요청: 기능 코드와, 항목 하나를 변형 0(아무거나)으로 청하는 객체 머리
+pub fn read_request(point: &Point) -> Result<Vec<u8>, String> {
+    let (kind, index) = parse(&point.at)?;
+    let [low, high] = index.to_le_bytes();
+    Ok(match high {
+        0 => vec![READ, kind.group(), 0, 0x00, low, low],
+        _ => vec![READ, kind.group(), 0, 0x01, low, high, low, high],
+    })
+}
+
+/// 주국이 보내는 제어 요청. 켜고 끄는 것은 래치, 수치는 항목의 타입을 담는 변형으로 보낸다.
+pub fn write_request(point: &Point, value: &Value) -> Result<Vec<u8>, String> {
+    let (kind, index) = parse(&point.at)?;
+    let number = value.as_f64().unwrap_or(0.0);
+    let (group, variation, body) = if kind == Kind::BinaryOutput {
+        let code = if value.as_bool().unwrap_or(false) { 3 } else { 4 };
+        (12, 1, [&[code, 1][..], &[0; 8]].concat())
+    } else {
+        let variation = kind.default_variation(point);
+        let body = match variation {
+            1 => (number as i32).to_le_bytes().to_vec(),
+            2 => (number as i16).to_le_bytes().to_vec(),
+            3 => (number as f32).to_le_bytes().to_vec(),
+            _ => number.to_le_bytes().to_vec(),
+        };
+        (41, variation, body)
+    };
+    // 번호와 개수가 두 바이트씩이고, 끝의 상태는 종국이 채운다
+    let [low, high] = index.to_le_bytes();
+    Ok([&[DIRECT_OPERATE, group, variation, 0x28, 1, 0, low, high][..], &body, &[0]].concat())
+}
+
+/// 응답의 객체들에서 항목의 값을 찾는다. 배율은 적용하지 않는다.
+/// 종국이 믿을 수 없다고 표시한 값이면 안쪽이 그 이유다.
+pub fn value(objects: &[u8], point: &Point) -> Option<Result<Value, &'static str>> {
+    let (kind, wanted) = parse(&point.at).ok()?;
+    let mut cursor = Cursor(objects);
+    while !cursor.0.is_empty() {
+        let (group, variation, range) = cursor.header()?;
+        let packed = matches!((group, variation), (1 | 10, 1));
+        let size = match (group, variation) {
+            (1 | 10, _) => 1,
+            (20, 1) | (30, 1 | 5) | (40, 1 | 3) => 5,
+            (20, 2) | (30, 2) | (40, 2) => 3,
+            (20, 5) | (30, 3) => 4,
+            (20, 6) | (30, 4) => 2,
+            (30, 6) | (40, 4) => 9,
+            _ => return None,
+        };
+        let (indexes, prefix) = match range {
+            Range::Span(start, stop) => (start..=stop, 0),
+            Range::Prefixed(prefix, count) => (1..=count, prefix),
+            _ => return None,
+        };
+        let bits = if packed { cursor.take(indexes.len().div_ceil(8))? } else { &[] };
+        for (order, index) in indexes.enumerate() {
+            if packed {
+                if group == kind.group() && index == wanted {
+                    return Some(Ok(Value::Bool(bits[order / 8] >> (order % 8) & 1 != 0)));
+                }
+                continue;
+            }
+            let index = if prefix > 0 { cursor.number(prefix)? } else { index };
+            let object = cursor.take(size)?;
+            if group == kind.group() && index == wanted {
+                let flagged = !matches!((group, variation), (20, 5 | 6) | (30, 3 | 4));
+                let doubt = flagged.then(|| doubt(kind, object[0])).flatten();
+                return Some(doubt.map_or_else(|| Ok(number(kind, variation, object)), Err));
+            }
+        }
+    }
+    None
+}
+
+fn doubt(kind: Kind, flags: u8) -> Option<&'static str> {
+    let analog = !matches!(kind, Kind::BinaryInput | Kind::BinaryOutput | Kind::Counter);
+    match flags {
+        flags if flags & COMM_LOST != 0 => Some("COMM_LOST"),
+        flags if flags & ONLINE == 0 => Some("OFFLINE"),
+        flags if analog && flags & OVER_RANGE != 0 => Some("OVER_RANGE"),
+        _ => None,
+    }
+}
+
+fn number(kind: Kind, variation: u8, object: &[u8]) -> Value {
+    let analog_input = kind == Kind::AnalogInput;
+    match (kind, variation, object) {
+        (Kind::BinaryInput | Kind::BinaryOutput, _, _) => Value::Bool(object[0] & STATE != 0),
+        (Kind::Counter, _, &[_, a, b, c, d] | &[a, b, c, d]) => Value::Int(u32::from_le_bytes([a, b, c, d]).into()),
+        (Kind::Counter, _, &[_, a, b] | &[a, b]) => Value::Int(u16::from_le_bytes([a, b]).into()),
+        (_, 1, &[_, a, b, c, d]) => Value::Int(i32::from_le_bytes([a, b, c, d]).into()),
+        (_, 3, &[a, b, c, d]) if analog_input => Value::Int(i32::from_le_bytes([a, b, c, d]).into()),
+        (_, _, &[_, a, b] | &[a, b]) => Value::Int(i16::from_le_bytes([a, b]).into()),
+        (_, _, &[_, a, b, c, d]) => Value::Float(widen(f32::from_le_bytes([a, b, c, d]))),
+        (_, _, &[_, a, b, c, d, e, f, g, h]) => Value::Float(f64::from_le_bytes([a, b, c, d, e, f, g, h])),
+        _ => Value::Int(0),
     }
 }
 

@@ -10,6 +10,7 @@ use crate::bank::Slot;
 use crate::protocol::{Context, Field, Meta, Protocol, Record, Starting, Support, transport};
 
 mod app;
+pub(crate) mod client;
 mod link;
 
 use app::{Answer, Flags};

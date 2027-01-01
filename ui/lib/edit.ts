@@ -1,5 +1,5 @@
 import { parseAddress } from './address';
-import { AREAS, type BaseMap, type DataType, type Notation, type Point, TYPES } from './types';
+import { AREAS, type BaseMap, type DataType, type Notation, type Point, type Scalar, TYPES } from './types';
 
 export function words(point: Point): number {
   switch (point.type) {
@@ -39,6 +39,13 @@ export function tidyPoint(point: Point): Point {
   return next;
 }
 
+/** 화면에 적은 값을 맵에 저장할 고정값으로 바꾼다. 읽을 수 없으면 글자 그대로 둔다. */
+export function fixedValue(type: DataType, text: string): Scalar {
+  if (type === 'bool') return /^(true|on|1)$/i.test(text.trim()) ? true : /^(false|off|0)$/i.test(text.trim()) ? false : text;
+  if (type === 'string' || !text.trim() || Number.isNaN(Number(text))) return text;
+  return Number.isSafeInteger(Number(text)) || /[.e]/i.test(text) ? Number(text) : text;
+}
+
 export function uniqueName(points: Point[], base: string): string {
   const taken = new Set(points.map((point) => point.name));
   if (!taken.has(base)) return base;
@@ -46,10 +53,10 @@ export function uniqueName(points: Point[], base: string): string {
 }
 
 /** 마지막 항목 바로 뒤 주소에 같은 타입의 새 항목을 만든다. */
-export function nextPoint(points: Point[], after?: Point, modbus = true): Point {
+export function nextPoint(points: Point[], after?: Point, modbus = true, example = ''): Point {
   const last = after ?? points.at(-1);
-  // 다른 체계의 주소는 다음 자리를 알 수 없어 비워 두고 입력받는다
-  if (!modbus) return tidyPoint({ name: uniqueName(points, 'point'), at: '', type: last?.type ?? 'uint16', access: last?.access ?? 'rw' } as Point);
+  // 다른 체계의 주소는 다음 자리를 알 수 없어 비워 두고 입력받는다. 첫 항목은 주소 예로 시작한다
+  if (!modbus) return tidyPoint({ name: uniqueName(points, 'point'), at: last ? '' : example, type: last?.type ?? 'uint16', access: last?.access ?? 'rw' } as Point);
   if (!last) return { name: 'point', area: 'holding', address: 0, type: 'uint16', access: 'rw' };
   return tidyPoint({
     name: uniqueName(points, 'point'),

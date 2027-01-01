@@ -5,6 +5,8 @@ mod common;
 use std::time::Duration;
 
 use common::{call, free_tcp_port, running, workspace};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use rand::Rng;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -275,4 +277,62 @@ async fn names_are_checked() {
         .await
         .unwrap_err();
     assert!(error.contains("a/b"), "{error}");
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let map = json!({"id": "line", "name": "Line", "family": "sparkplug", "points": [
+        {"name": "temperature", "at": "Line1/Temperature", "type": "float32", "source": {"kind": "fixed", "value": 21.5}},
+        {"name": "offset", "at": "Line1/Offset", "type": "int8", "source": {"kind": "fixed", "value": -5}},
+        {"name": "total", "at": "Line1/Total", "type": "uint64", "source": {"kind": "fixed", "value": 18_446_744_073_709_551_615_u64}},
+        {"name": "level", "at": "Line1/Level", "type": "uint16", "scale": 0.1, "source": {"kind": "fixed", "value": 12.5}},
+        {"name": "running", "at": "Line1/Running", "type": "bool", "source": {"kind": "fixed", "value": true}},
+        {"name": "label", "at": "Line1/Label", "type": "string", "length": 12, "source": {"kind": "fixed", "value": "펌프 1"}}
+    ]});
+    // 주기가 길면 값이 오지 않으므로 다시 태어나게 해서 읽는다
+    for options in [
+        json!({"intervalMs": 50, "dataTypes": "no"}),
+        json!({"intervalMs": 60000, "device": "line1", "group": "plant", "node": "gw"}),
+    ] {
+        let port = free_tcp_port();
+        let device = json!({"protocol": "sparkplug", "port": port, "options": options});
+        let (dir, engine) = running(map.clone(), device).await;
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        for (index, want) in ["21.5", "-5", "18446744073709551615", "12.5", "true", "펌프 1"]
+            .into_iter()
+            .enumerate()
+        {
+            let read = poll.read(index).await.map(|read| read.value.to_string());
+            assert_eq!(read.as_deref(), Ok(want), "{options}");
+        }
+        for (index, value) in [(0, "-3.25"), (1, "-100"), (2, "7"), (3, "40.5"), (4, "false"), (5, "ab")] {
+            let raw = poll.encode(index, value).unwrap();
+            poll.write(index, raw).await.unwrap();
+            assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{options}");
+        }
+        // 기기가 다른 값을 계속 알리면 쓰지 못한 것이다
+        call(&engine, "write_point", json!({"device": "d1", "point": "offset", "value": 1})).await;
+        let mut other = map.clone();
+        other["points"][1]["access"] = json!("r");
+        call(&engine, "save_map", json!({"map": other})).await;
+        let raw = poll.encode(1, "9").unwrap();
+        assert_eq!(poll.write(1, raw).await.err(), Some(Failure::Timeout));
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn a_node_with_thousands_of_metrics_can_be_read() {
+    let points: Vec<Json> = (0..4000)
+        .map(|index| json!({"name": format!("p{index}"), "at": format!("Line/Cabinet/Metric{index}"), "type": "uint16", "source": {"kind": "fixed", "value": index}}))
+        .collect();
+    let map = json!({"id": "line", "name": "Line", "family": "sparkplug", "points": points});
+    let (dir, _engine) = running(map, json!({"protocol": "sparkplug", "port": free_tcp_port()})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for index in [0, 3999] {
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), index.to_string());
+    }
 }

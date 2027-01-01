@@ -19,6 +19,7 @@ use super::{Context, Endpoint, Meta, Protocol, Starting, Support, transport};
 use crate::bank::{Bank, Slot};
 use nodes::{Manager, Nodes, Space};
 
+pub(crate) mod client;
 mod nodes;
 mod relay;
 

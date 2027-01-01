@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use common::{bytes, call, free_tcp_port, free_udp_port, running, workspace};
 use fieldmock_engine::Origin;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
@@ -182,4 +183,164 @@ async fn wrong_settings_are_refused_when_the_device_is_saved_or_started() {
         error.contains("serial uses body bytes 5 to 5, past the end of the frame"),
         "{error}"
     );
+}
+
+async fn write(poll: &mut Poll, name: &str, value: &str) {
+    let index = poll.find(name).unwrap();
+    let raw = poll.encode(index, value).unwrap();
+    poll.write(index, raw).await.unwrap();
+}
+
+async fn shown(poll: &mut Poll) -> Vec<String> {
+    let mut values = Vec::new();
+    for index in 0..poll.points().len() {
+        values.push(poll.read(index).await.unwrap().value.to_string());
+    }
+    values
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    for protocol in ["custom-tcp", "custom-udp"] {
+        for push in [false, true] {
+            let port = if protocol == "custom-tcp" {
+                free_tcp_port()
+            } else {
+                free_udp_port()
+            };
+            let mut options = options();
+            if push {
+                options["mode"] = json!("push");
+                options["intervalMs"] = json!(50);
+                if protocol == "custom-udp" {
+                    options["pushTo"] = json!(format!("127.0.0.1:{}", free_udp_port()));
+                }
+            }
+            let (dir, engine) = running(map(), json!({"protocol": protocol, "port": port, "options": options})).await;
+            let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+            assert_eq!(shown(&mut poll).await, ["4660", "25", "true", "7"], "{protocol} {push}");
+            // 한 항목을 써도 나머지는 그대로다
+            for (name, value, want) in [
+                ("speed", "5", ["5", "25", "true", "7"]),
+                ("temp", "-1.5", ["5", "-1.5", "true", "7"]),
+                ("run", "false", ["5", "-1.5", "false", "7"]),
+            ] {
+                write(&mut poll, name, value).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(shown(&mut poll).await, want, "{protocol} {push}");
+            }
+            // 시뮬레이터처럼 둘째 클라이언트가 함께 읽는다
+            let mut second = Poll::open(dir.path(), "d1", None).unwrap();
+            assert_eq!(shown(&mut second).await, shown(&mut poll).await);
+            assert!(second.client.local().is_some());
+            assert!(!poll.writable(&poll.points()[3]));
+            call(&engine, "stop_device", json!({"id": "d1"})).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(poll.read(0).await.is_err(), "{protocol} {push}");
+            call(&engine, "start_device", json!({"id": "d1"})).await;
+            assert!(poll.read(0).await.is_ok(), "{protocol} {push}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_built_in_client_only_writes_when_the_device_accepts_it() {
+    let port = free_tcp_port();
+    let (dir, _engine) = running(map(), json!({"protocol": "custom-tcp", "port": port, "options": {}})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    assert_eq!(shown(&mut poll).await, ["4660", "25", "true", "7"]);
+    assert!(poll.points().iter().all(|point| !poll.unlockable(point)));
+}
+
+/// 엔진 없이 정해 둔 바이트를 보내는 기기. 받은 것마다 `replies` 를 차례로 보내고 마지막 것은 되풀이한다
+async fn puppet(port: u16, first: Vec<u8>, replies: Vec<Vec<u8>>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (first, replies) = (first.clone(), replies.clone());
+            tokio::spawn(async move {
+                stream.write_all(&first).await.unwrap();
+                let mut buffer = [0; 256];
+                let mut turn = 0;
+                while let Ok(1..) = stream.read(&mut buffer).await {
+                    let reply = &replies[turn.min(replies.len() - 1)];
+                    turn += 1;
+                    let _ = stream.write_all(reply).await;
+                }
+            });
+        }
+    });
+}
+
+async fn against(options: Json, first: &str, replies: &[&str]) -> (tempfile::TempDir, Poll) {
+    let port = free_tcp_port();
+    let (dir, engine) = running(map(), json!({"protocol": "custom-tcp", "port": port, "options": options})).await;
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    puppet(port, bytes(first), replies.iter().map(|reply| bytes(reply)).collect()).await;
+    let poll = Poll::open(dir.path(), "d1", None).unwrap();
+    (dir, poll)
+}
+
+#[tokio::test]
+async fn the_built_in_client_finds_the_next_frame_after_joining_in_the_middle() {
+    let mut options = options();
+    options["mode"] = json!("push");
+    options["intervalMs"] = json!(1000);
+    let (_dir, mut poll) = against(options.clone(), &format!("fa 08 07 4e 0d0a {FRAME}"), &[""]).await;
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "4660");
+    // 맞는 프레임이 하나도 없으면 이유를 알린다
+    let (_dir, mut poll) = against(options, &"00".repeat(40), &[""]).await;
+    let error = format!("{:?}", poll.read(0).await.err());
+    assert!(error.contains("does not start with the header AA 55"), "{error}");
+}
+
+#[tokio::test]
+async fn the_built_in_client_recovers_from_a_reply_of_another_length() {
+    let long = format!("{FRAME} 01 02 03");
+    let (_dir, mut poll) = against(options(), "", &[&long]).await;
+    for _ in 0..3 {
+        assert_eq!(poll.read(0).await.unwrap().value.to_string(), "4660");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_write_that_the_device_did_not_take_fails() {
+    let (_dir, mut poll) = against(options(), "", &[FRAME]).await;
+    let raw = poll.encode(0, "5").unwrap();
+    let error = format!("{:?}", poll.write(0, raw).await.err());
+    assert!(error.contains("the device did not take the value"), "{error}");
+}
+
+#[tokio::test]
+async fn clients_of_a_slow_push_do_not_undo_each_other() {
+    let port = free_tcp_port();
+    let mut options = options();
+    options["mode"] = json!("push");
+    options["intervalMs"] = json!(60_000);
+    let (dir, engine) = running(map(), json!({"protocol": "custom-tcp", "port": port, "options": options})).await;
+    let mut first = Poll::open(dir.path(), "d1", None).unwrap();
+    let mut second = Poll::open(dir.path(), "d1", None).unwrap();
+    first.read(0).await.unwrap();
+    second.read(0).await.unwrap();
+    write(&mut first, "speed", "5").await;
+    write(&mut second, "temp", "-1.5").await;
+    write(&mut first, "run", "false").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut fresh = Poll::open(dir.path(), "d1", None).unwrap();
+    assert_eq!(shown(&mut fresh).await, ["5", "-1.5", "false", "7"]);
+    drop(engine);
+}
+
+#[tokio::test]
+async fn the_built_in_client_follows_a_changed_type() {
+    let port = free_tcp_port();
+    let (dir, engine) = running(map(), json!({"protocol": "custom-tcp", "port": port, "options": options()})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    assert_eq!(poll.read(3).await.unwrap().value.to_string(), "7");
+    let mut wider = map();
+    wider["points"][3]["type"] = json!("uint32");
+    call(&engine, "save_map", json!({"map": wider})).await;
+    poll.reload(dir.path()).unwrap();
+    assert_eq!(poll.read(3).await.unwrap().value.to_string(), "7");
 }

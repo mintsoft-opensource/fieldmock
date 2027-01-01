@@ -4,6 +4,8 @@ mod common;
 
 use common::{bytes, call, free_tcp_port, free_udp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -279,4 +281,91 @@ async fn udp_answers_the_same_frames_and_ignores_broken_ones() {
         .unwrap()
         .unwrap();
     assert_eq!(reply[..size].to_vec(), bytes("D000 00FF FF03 00 0400 0000 3412"));
+}
+
+/// 요청은 5.2 절의 예와 같은 형식이다. 서버 쪽은 pymcprotocol 로 확인한다(`tests/interop/mc.py`).
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    for (frame, transport) in [("3e-binary", "tcp"), ("3e-ascii", "tcp"), ("3e-binary", "udp"), ("3e-ascii", "udp")] {
+        let port = if transport == "udp" { free_udp_port() } else { free_tcp_port() };
+        let mut map = plc();
+        let more = json!([
+            {"name": "half", "at": "D60", "type": "uint8", "byte": "high"},
+            {"name": "label", "at": "D70", "type": "string", "length": 5}
+        ]);
+        map["points"].as_array_mut().unwrap().extend(more.as_array().unwrap().clone());
+        let device = json!({"id": "d1", "name": "d1", "map": "plc", "protocol": "mc", "port": port, "options": {"frame": frame, "transport": transport}});
+        let (dir, engine) = running(map, device).await;
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        let at = |poll: &Poll, name: &str| poll.find(name).unwrap();
+        for (name, value) in [
+            ("D100", "4660"),
+            ("W1A0", "2571"),
+            ("ZR16", "255"),
+            ("total", "1280593742"),
+            ("ratio", "0.75"),
+            ("flag", "true"),
+            ("M102", "true"),
+            ("X22", "false"),
+        ] {
+            let index = at(&poll, name);
+            assert_eq!(
+                poll.read(index).await.unwrap().value.to_string(),
+                value,
+                "{frame} {transport} {name}"
+            );
+        }
+        let index = at(&poll, "D100");
+        poll.read(index).await.unwrap();
+        let sent = match frame {
+            "3e-binary" => bytes("50 00 00 FF FF 03 00 0C 00 04 00 01 04 00 00 64 00 00 A8 01 00"),
+            _ => b"500000FF03FF000018000404010000D*0001000001".to_vec(),
+        };
+        assert_eq!(poll.frames[0].0, sent);
+
+        for (name, value) in [
+            ("D100", "7"),
+            ("total", "4000000000"),
+            ("ratio", "-2.5"),
+            ("M102", "false"),
+            ("Y2F", "true"),
+            ("half", "9"),
+            ("label", "hello"),
+            ("flag", "false"),
+        ] {
+            let index = at(&poll, name);
+            let raw = poll.encode(index, value).unwrap();
+            poll.write(index, raw).await.unwrap();
+            assert_eq!(
+                poll.read(index).await.unwrap().value.to_string(),
+                value,
+                "{frame} {transport} {name}"
+            );
+        }
+        let serial = at(&poll, "serial");
+        assert_eq!(poll.write(serial, vec![1]).await.err(), Some(Failure::Exception(0xC05B)));
+
+        // 껐다 켜면 새로 접속한다
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_ok());
+    }
+}
+
+/// 비트 하나를 써도 같은 워드의 다른 비트는 남는다
+#[tokio::test]
+async fn writing_one_bit_keeps_the_rest_of_the_word() {
+    let bit = |at: &str, on: bool| json!({"name": at, "at": at, "type": "bool", "source": {"kind": "fixed", "value": on}});
+    let map = json!({"id": "plc", "name": "PLC", "family": "mc", "points": [bit("D50.3", true), bit("D50.A", false), bit("D50.F", true)]});
+    let port = free_tcp_port();
+    let (dir, _engine) = running(map, json!({"protocol": "mc", "port": port})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    poll.write(1, vec![1]).await.unwrap();
+    assert_eq!(poll.frames.len(), 2);
+    for index in 0..3 {
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), "true");
+    }
+    poll.write(0, vec![0]).await.unwrap();
+    assert_eq!(poll.read(2).await.unwrap().value.to_string(), "true");
 }

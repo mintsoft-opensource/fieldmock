@@ -5,13 +5,17 @@ import type { Device, DeviceConfig, MapSummary, Snapshot } from './types';
 
 export const protocolOf = (protocols: Protocol[], config: DeviceConfig) => protocols.find((protocol) => protocol.id === (config.protocol ?? DEFAULT_PROTOCOL));
 
+/** 접속도 요청도 없이 발행만 하는 서버. 받는 쪽을 알 수 없다 */
+export const isBroadcast = (config: DeviceConfig) => config.protocol === 'dds';
+
 /** 수집기에 적을 접속점. 이 기기가 밖으로 접속하면 앞에 화살표를 붙인다. */
 export function placeOf(protocol: Protocol | undefined, config: DeviceConfig): string {
   const transport = transportOf(protocol, config.options);
   if (transport === 'serial') return String(config.options?.serial ?? '');
   if (transport !== 'client') return `${config.host}:${config.port}`;
   const target = config.options?.target ?? protocol?.fields.find((field) => field.key === 'target')?.default;
-  return target ? `→ ${target}` : `UDP ${config.port}`;
+  // DDS 는 포트를 고르지 않고 도메인 번호로 정한다 (DDSI-RTPS 9.6.1.1)
+  return target ? `→ ${target}` : `239.255.0.1:${7400 + 250 * Number(config.options?.domain ?? 0)}`;
 }
 
 export const unitOf = (protocol: Protocol | undefined, config: DeviceConfig, language: Language) => (protocol?.unit ? `${term(protocol.unit.label, language)} ${config.unitId}` : null);

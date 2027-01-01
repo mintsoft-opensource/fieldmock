@@ -3,18 +3,18 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-const START: u8 = 0x68;
+pub const START: u8 = 0x68;
 /// 길이 필드의 최대값(제어 필드 4바이트 + ASDU 249바이트)
 pub const MAX_LENGTH: usize = 253;
 /// 순번은 15비트다.
 const MODULO: u16 = 1 << 15;
 
-const STARTDT_ACT: u8 = 0x07;
-const STARTDT_CON: u8 = 0x0b;
+pub const STARTDT_ACT: u8 = 0x07;
+pub const STARTDT_CON: u8 = 0x0b;
 const STOPDT_ACT: u8 = 0x13;
 const STOPDT_CON: u8 = 0x23;
-const TESTFR_ACT: u8 = 0x43;
-const TESTFR_CON: u8 = 0x83;
+pub const TESTFR_ACT: u8 = 0x43;
+pub const TESTFR_CON: u8 = 0x83;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {

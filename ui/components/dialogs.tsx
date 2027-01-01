@@ -1,14 +1,14 @@
 'use client';
 
-import { useState } from 'react';
-import { CopyButton, Field, FormDialog, Note, Select } from '@/components/common';
+import { useEffect, useState } from 'react';
+import { Field, FormDialog, Note, Select } from '@/components/common';
 import { notationName } from '@/components/Editor';
 import { ProtocolPicker } from '@/components/ProtocolPicker';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { formatAddress } from '@/lib/address';
-import { call, type Info } from '@/lib/api';
+import { call } from '@/lib/api';
 import { slug, uniqueName } from '@/lib/edit';
 import { explain } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
@@ -39,14 +39,17 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
   const protocols = useProtocols();
   const [name, setName] = useState('');
   const [id, setId] = useState<string | null>(null);
-  const [copy, setCopy] = useState<'empty' | 'copy'>('empty');
+  const [copy, setCopy] = useState('empty');
+  const [samples, setSamples] = useState<BaseMap[]>([]);
+  useEffect(() => void call<{ maps: BaseMap[] }>('sample_maps').then(({ maps }) => setSamples(maps), () => {}), []);
+  const sample = samples.find((map) => `sample:${map.id}` === copy);
   const [error, setError] = useState<string | null>(null);
   const [chosen, setChosen] = useState(DEFAULT_PROTOCOL);
   const protocol = protocols.find((protocol) => protocol.id === chosen);
   const finalId = id ?? slug(name, taken(snapshot));
   const blocked = copy === 'empty' && !!protocol && !protocol.ready;
   const create = () => {
-    const map = copy === 'copy' && copyFrom ? { ...copyFrom, id: finalId, name: name.trim() } : emptyMap(finalId, name.trim(), [], protocol);
+    const map = sample ? { ...sample, id: finalId, name: name.trim() } : copy === 'copy' && copyFrom ? { ...copyFrom, id: finalId, name: name.trim() } : emptyMap(finalId, name.trim(), [], protocol);
     onCreate(map, copy === 'empty' ? chosen : undefined).catch((error) => setError(explain(error, language)));
   };
   return (
@@ -81,7 +84,7 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
           {id === null ? (
             <>
               <span className="font-mono">maps/{finalId}.yaml</span>
-              <button type="button" className="underline underline-offset-2" onClick={() => setId(finalId)}>
+              <button type="button" className="rounded-sm font-medium text-foreground underline decoration-input underline-offset-2 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setId(finalId)}>
                 {t('파일 이름 바꾸기', 'Change the file name')}
               </button>
             </>
@@ -93,18 +96,22 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
             </>
           )}
         </p>
-        {copyFrom && (
-          <Field label={t('내용', 'Contents')}>
-            <Select
-              value={copy}
-              onChange={setCopy}
-              options={[
-                { value: 'empty', label: t('빈 맵', 'Empty') },
-                { value: 'copy', label: t(`${copyFrom.name} 복제 (저장된 내용)`, `Copy of ${copyFrom.name} (as saved)`) },
-              ]}
-            />
-          </Field>
-        )}
+        <Field label={t('내용', 'Contents')}>
+          <Select
+            value={copy}
+            onChange={(next) => {
+              const from = samples.find((map) => `sample:${map.id}` === next);
+              // 이름을 직접 적지 않았으면 예시의 이름을 따른다
+              if (!name.trim() || name === sample?.name) setName(from?.name ?? '');
+              setCopy(next);
+            }}
+            options={[
+              { value: 'empty', label: t('빈 맵', 'Empty') },
+              ...samples.map((map) => ({ value: `sample:${map.id}`, label: map.name })),
+              ...(copyFrom ? [{ value: 'copy', label: t('{0} 복제 (저장된 내용)', 'Copy of {0} (as saved)', [copyFrom.name]) }] : []),
+            ]}
+          />
+        </Field>
         {copy === 'empty' && (
           <div className="flex flex-col gap-1">
             <p className="text-xs text-muted-foreground">{t('흉내 낼 기기의 프로토콜. 주소를 적는 방식이 정해지며 만든 뒤에는 바꿀 수 없습니다', 'Protocol of the device. It decides how addresses are written and cannot be changed later')}</p>
@@ -188,19 +195,19 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
           </Button>
           {target && (
             <Button variant="outline" disabled={!points.length || familyOf(target) !== family} onClick={() => onAppend(unique(target.points))}>
-              {t(`${target.name} 에 추가`, `Add to ${target.name}`)}
+              {t('{0} 에 추가', 'Add to {0}', [target.name])}
             </Button>
           )}
           <Button
             disabled={!points.length || !name.trim() || !protocol?.ready}
             onClick={() => onCreate(emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon'), chosen ?? undefined).catch((error) => setError(explain(error, language)))}
           >
-            {t(`항목 ${points.length}개로 새 맵 만들기`, `Create a map with ${points.length} points`)}
+            {t('항목 {0}개로 새 맵 만들기', 'Create a map with {0} points', [points.length])}
           </Button>
         </>
       }
     >
-        <input type="file" accept=".csv,.tsv,.txt" aria-label={t('CSV 파일', 'CSV file')} className="text-sm file:mr-3 file:rounded-md file:border file:border-input file:bg-transparent file:px-3 file:py-1" onChange={(event) => void choose(event.target.files?.[0])} />
+        <input type="file" accept=".csv,.tsv,.txt" aria-label={t('CSV 파일', 'CSV file')} className="rounded-lg border border-dashed border-input bg-card p-3 text-[13px] text-muted-foreground file:me-3 file:h-7 file:rounded-md file:border file:border-solid file:border-input file:bg-background file:px-2.5 file:text-[13px] file:font-medium file:text-foreground" onChange={(event) => void choose(event.target.files?.[0])} />
         {file && preview && (
           <>
             <div className="flex items-center gap-2 text-[13px]">
@@ -223,7 +230,7 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
             )}
             {modbus && (
             <div className="grid grid-cols-2 gap-3">
-              <Field label={t('파일의 주소 표기', 'Address style in the file')} hint={addressColumn !== undefined ? t(`첫 주소: ${preview.sample[0]?.[addressColumn] ?? ''}`, `First address: ${preview.sample[0]?.[addressColumn] ?? ''}`) : undefined}>
+              <Field label={t('파일의 주소 표기', 'Address style in the file')} hint={addressColumn !== undefined ? t('첫 주소: {0}', 'First address: {0}', [preview.sample[0]?.[addressColumn] ?? '']) : undefined}>
                 <Select
                   value={notation}
                   onChange={(value) => {
@@ -261,14 +268,14 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
             </div>
             {(notation || !modbus) && (
               <div className="max-h-52 overflow-auto rounded-lg border text-[13px]">
-                <table className="w-full text-left">
+                <table className="w-full text-start">
                   <tbody>
                     {points.slice(0, 200).map((point, index) => (
-                      <tr key={index} className="border-b border-border/60">
-                        <td className="px-2 py-0.5 font-mono">{point.at ?? formatAddress(point.area, point.address, 'modicon')}</td>
-                        <td className="px-2 py-0.5">{point.name}</td>
-                        <td className="px-2 py-0.5 font-mono">{point.type}</td>
-                        <td className="px-2 py-0.5 font-mono">{point.scale ?? 1}</td>
+                      <tr key={index} className="border-b border-border/70 last:border-b-0">
+                        <td className="digits px-2.5 py-1">{point.at ?? formatAddress(point.area, point.address, 'modicon')}</td>
+                        <td className="px-2.5 py-1 font-medium">{point.name}</td>
+                        <td className="digits px-2.5 py-1">{point.type}</td>
+                        <td className="digits px-2.5 py-1">{point.scale ?? 1}</td>
                         <td className="px-2 py-0.5">{point.unit}</td>
                       </tr>
                     ))}
@@ -278,8 +285,8 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
             )}
             {preview.skipped.length > 0 && (
               <Note>
-                {t(`${preview.skipped.length}줄을 읽지 못했습니다. `, `${preview.skipped.length} rows were skipped. `)}
-                {preview.skipped.slice(0, 5).map((row) => t(`${row.line}행: ${explain(row.reason, 'ko')}`, `Line ${row.line}: ${row.reason}`)).join(' · ')}
+                {t('{0}줄을 읽지 못했습니다. ', '{0} rows were skipped. ', [preview.skipped.length])}
+                {preview.skipped.slice(0, 5).map((row) => t('{0}행: {1}', 'Line {0}: {1}', [row.line, explain(row.reason, language)])).join(' · ')}
               </Note>
             )}
             <Field label={t('새 맵 이름', 'New map name')} className="w-72">
@@ -289,39 +296,5 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
         )}
         {error && <Note tone="error">{error}</Note>}
     </FormDialog>
-  );
-}
-
-export function McpDialog({ open, onClose, info }: { open: boolean; onClose: () => void; info: Info }) {
-  const { t } = usePreferences();
-  const command = `claude mcp add fieldmock -- "${info.executable}" mcp`;
-  const config = JSON.stringify({ mcpServers: { fieldmock: { command: info.executable, args: ['mcp'] } } }, null, 2);
-  return (
-    <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{t('AI 연결 (MCP)', 'Connect AI (MCP)')}</DialogTitle>
-          <DialogDescription>
-            {t(
-              '연결하면 AI 가 규격서를 읽어 맵을 만들고, 변형과 비교까지 실행할 수 있습니다. 맵과 기기 삭제는 앱에서만 됩니다.',
-              'Once connected, an AI can build maps from a datasheet, create variants and compare them. Maps and devices can only be deleted in the app.',
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        {[
-          ['Claude Code', command],
-          [t('다른 MCP 클라이언트의 설정 파일', 'Settings file of other MCP clients'), config],
-        ].map(([label, text]) => (
-          <div key={label} className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex items-center justify-between text-sm">
-              {label}
-              <CopyButton text={text!} />
-            </div>
-            <pre className="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs select-text">{text}</pre>
-          </div>
-        ))}
-        <p className="text-xs text-muted-foreground">{t('이 앱이 열려 있는 동안 지금 폴더에 연결됩니다.', 'It works on the current folder while this app is open.')}</p>
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { DeviceState, Field, Note, Select } from '@/components/common';
-import { kindName } from '@/components/Compare';
+import { DeviceState, Field, Mark, Note, Select } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -11,6 +10,7 @@ import { call } from '@/lib/api';
 import { canBatch, placeOf, protocolOf, unitOf } from '@/lib/devices';
 import { parseNumbers } from '@/lib/edit';
 import { explain, issueText } from '@/lib/messages';
+import type { Translate } from '@/lib/i18n';
 import { usePreferences } from '@/lib/preferences';
 import { familyOf, MODBUS, useProtocols } from '@/lib/protocols';
 import { AREAS, type Area, type BaseMap, type DataType, type Device, type MapDetails, type Op, ORDERS, type Order, TYPES, type VariantResult } from '@/lib/types';
@@ -22,7 +22,6 @@ export function Variants({
   refresh,
   fail,
   onDevices,
-  onCompare,
 }: {
   details: MapDetails;
   unsaved: boolean;
@@ -30,7 +29,6 @@ export function Variants({
   refresh: () => Promise<void>;
   fail: (error: unknown) => void;
   onDevices: (id: string) => void;
-  onCompare: (ids: string[]) => void;
 }) {
   const { t, language } = usePreferences();
   const base = details.resolved;
@@ -144,11 +142,11 @@ export function Variants({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 overflow-auto min-[1100px]:grid min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:overflow-hidden">
-        <div className="flex flex-col gap-4 p-4 min-[1100px]:overflow-auto min-[1100px]:border-r">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto min-[1100px]:grid min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:overflow-hidden">
+        <div className="panel flex shrink-0 flex-col gap-4 px-4 py-4 min-[1100px]:overflow-auto!">
           <div>
-            <h2 className="text-sm font-semibold">{t('바꿀 내용', 'What to change')}</h2>
-            <p className="mt-1 text-xs text-muted-foreground">{t('여러 개를 고르면 모든 조합을 만듭니다.', 'Every combination of your choices is created.')}</p>
+            <h2 className="text-[14.5px] font-semibold tracking-[-0.012em]">{t('바꿀 내용', 'What to change')}</h2>
+            <p className="mt-1 text-xs leading-[18px] text-muted-foreground">{t('여러 개를 고르면 모든 조합을 만듭니다.', 'Every combination of your choices is created.')}</p>
           </div>
           {canShift && (
             <div className="flex gap-2">
@@ -164,16 +162,16 @@ export function Variants({
           )}
           {memory && (
             <fieldset className="flex flex-col gap-1.5">
-              <legend className="mb-1 text-xs text-muted-foreground">{t(`32·64비트 순서 (지금 ${base.order})`, `32/64-bit order (now ${base.order})`)}</legend>
-              <div className="flex flex-wrap gap-3">
+              <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{t('32·64비트 순서 (지금 {0})', '32/64-bit order (now {0})', [base.order])}</legend>
+              <div className="flex flex-wrap gap-x-4 gap-y-2">
                 {ORDERS.map((order) => (
-                  <label key={order} className="flex items-center gap-1.5 font-mono text-[13px]">
+                  <label key={order} className="digits flex items-center gap-1.5 text-[13px]">
                     <Checkbox checked={orders.includes(order)} onCheckedChange={(on) => setOrders(ORDERS.filter((other) => (other === order ? on : orders.includes(other))))} />
                     {order}
                   </label>
                 ))}
               </div>
-              <label className="mt-1 flex items-center gap-1.5 text-[13px]">
+              <label className="mt-1.5 flex items-center gap-1.5 text-[13px]">
                 <Checkbox checked={swap16} onCheckedChange={setSwap16} />
                 {t('16비트도 바이트를 뒤집기 (BA)', 'Also swap the bytes of 16-bit values (BA)')}
               </label>
@@ -205,7 +203,7 @@ export function Variants({
             </div>
           )}
           <details className="text-[13px]">
-            <summary className="cursor-pointer text-xs text-muted-foreground">{t(`항목 빼기 (${removed.length})`, `Remove points (${removed.length})`)}</summary>
+            <summary className="cursor-pointer rounded-sm text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">{t('항목 빼기 ({0})', 'Remove points ({0})', [removed.length])}</summary>
             <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1.5">
               {base.points.map((point) => (
                 <label key={point.name} className="flex items-center gap-1.5">
@@ -217,33 +215,36 @@ export function Variants({
           </details>
         </div>
 
-        <div className="flex flex-col gap-3 p-4 min-[1100px]:overflow-auto">
-          {unsaved && <Note>{t('저장하지 않은 편집은 변형에 들어가지 않습니다. 먼저 저장하세요.', 'Unsaved edits are not part of the variants. Save first.')}</Note>}
+        <div className="panel flex flex-1 shrink-0 flex-col gap-3 px-4 py-4 min-[1100px]:overflow-auto!">
+          {unsaved && <Note>{t('저장하지 않은 편집은 복제본에 들어가지 않습니다. 먼저 저장하세요.', 'Unsaved edits are not part of the variants. Save first.')}</Note>}
           {problem && <Note tone="error">{problem}</Note>}
           {variants.length > 0 ? (
             <>
-              <h2 className="text-sm font-semibold">
-                {t(`만들 변형 ${makable}개`, `${makable} variant(s) to create`)}
-                {broken > 0 && <span className="text-destructive"> · {t(`${broken}개는 문제가 있어 실행되지 않습니다`, `${broken} have problems and will not run`)}</span>}
+              <h2 className="text-[14.5px] font-semibold tracking-[-0.012em]">
+                {t('만들 복제본 {0}개', '{0} variant(s) to create', [makable])}
+                {broken > 0 && <span className="text-destructive"> · {t('{0}개는 문제가 있어 실행되지 않습니다', '{0} have problems and will not run', [broken])}</span>}
               </h2>
               <Table variants={variants} base={base} />
             </>
           ) : created ? (
-            <Created base={base} variants={created.variants} devices={devices} onDevices={onDevices} onCompare={onCompare} />
+            <Created base={base} variants={created.variants} devices={devices} onDevices={onDevices} />
           ) : (
             !problem && (
-              <p className="text-[13px] text-muted-foreground">
-                {t('현장마다 조금씩 다른 맵을 한 번에 만듭니다. 바꿀 내용을 고르면 무엇이 어떻게 달라지는지 여기에 보입니다.', 'Create maps that differ a little from site to site. Choose what to change and see the effect here.')}
-              </p>
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center">
+                <Mark />
+                <p className="max-w-sm text-[13px] leading-[1.55] text-muted-foreground">
+                  {t('현장마다 조금씩 다른 맵을 한 번에 만듭니다. 바꿀 내용을 고르면 무엇이 어떻게 달라지는지 여기에 보입니다.', 'Create maps that differ a little from site to site. Choose what to change and see the effect here.')}
+                </p>
+              </div>
             )
           )}
         </div>
       </div>
 
-      <div className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 border-t bg-card px-4 py-2 text-[13px]">
+      <div className="panel mt-3 flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 text-[13px]">
         <label className="flex items-center gap-2">
           <Checkbox checked={run} disabled={!batch} onCheckedChange={setRun} />
-          {t('기기도 만들어 바로 실행', 'Also create devices and start them')}
+          {t('서버도 만들어 바로 실행', 'Also create devices and start them')}
         </label>
         {run && protocols.length > 1 && (
           <Select className="w-44" aria-label={t('프로토콜', 'Protocol')} value={protocol?.id ?? ''} onChange={setChosen} options={protocols.filter(canBatch).map((protocol) => ({ value: protocol.id, label: protocol.name }))} />
@@ -251,12 +252,12 @@ export function Variants({
         {run && (
           <label className="flex items-center gap-2">
             {t('시작 포트', 'First port')}
-            <Input className="w-20 font-mono" value={port} onChange={(event) => setPort(event.target.value)} aria-invalid={!portOk} />
+            <Input className="w-20 digits" value={port} onChange={(event) => setPort(event.target.value)} aria-invalid={!portOk} />
           </label>
         )}
-        {!batch && protocol && <span className="text-xs text-muted-foreground">{t('이 프로토콜은 기기마다 접속 설정이 필요해 기기 화면에서 추가해야 합니다', 'This protocol needs settings for each device, so add them in the device view')}</span>}
-        <Button className="ml-auto" disabled={busy || !fresh || !makable || unsaved} onClick={() => void create()}>
-          {!makable ? t('변형 만들기', 'Create variants') : run ? t(`변형 ${makable}개 만들고 실행`, `Create and start ${makable}`) : t(`변형 ${makable}개 만들기`, `Create ${makable}`)}
+        {!batch && protocol && <span className="text-xs text-muted-foreground">{t('이 프로토콜은 서버마다 접속 설정이 필요해 서버 화면에서 추가해야 합니다', 'This protocol needs settings for each device, so add them in the device view')}</span>}
+        <Button className="ms-auto" disabled={busy || !fresh || !makable || unsaved} onClick={() => void create()}>
+          {!makable ? t('바꿔서 복제', 'Duplicate with changes') : run ? t('복제본 {0}개 만들고 실행', 'Create and start {0}', [makable]) : t('복제본 {0}개 만들기', 'Create {0}', [makable])}
         </Button>
       </div>
     </div>
@@ -267,12 +268,12 @@ function Table({ variants, base, devices, onDevice }: { variants: VariantResult[
   const { t, language } = usePreferences();
   const protocols = useProtocols();
   return (
-    <div className="overflow-x-auto border bg-card">
-      <table className="w-full text-left text-[13px]">
-        <thead className="text-xs text-muted-foreground">
+    <div className="inset-box overflow-x-auto">
+      <table className="w-full text-start text-[13px]">
+        <thead className="caption bg-card">
           <tr>
-            {[t('변형', 'Variant'), t('달라지는 예', 'Example of the change'), t('접속점', 'Endpoint'), ...(devices ? [t('상태', 'State')] : [])].map((label) => (
-              <th key={label} className="h-8 px-3 font-medium whitespace-nowrap">
+            {[t('복제본', 'Variant'), t('달라지는 예', 'Example of the change'), t('접속점', 'Endpoint'), ...(devices ? [t('상태', 'State')] : [])].map((label) => (
+              <th key={label} className="h-9 px-3 text-start font-medium whitespace-nowrap">
                 {label}
               </th>
             ))}
@@ -284,8 +285,8 @@ function Table({ variants, base, devices, onDevice }: { variants: VariantResult[
             const protocol = config ? protocolOf(protocols, config) : undefined;
             const problem = error ? explain(error, language) : issues[0] ? issueText(issues[0], language) : null;
             return (
-              <tr key={id} className="border-t border-border/60 align-top">
-                <td className="px-3 py-1.5 font-mono whitespace-nowrap" title={`maps/${id}.yaml`}>
+              <tr key={id} className="border-t border-border/70 align-top leading-5">
+                <td className="px-3 py-1.5 font-medium whitespace-nowrap" title={`maps/${id}.yaml`}>
                   {label}
                 </td>
                 <td className="px-3 py-1.5">
@@ -299,7 +300,7 @@ function Table({ variants, base, devices, onDevice }: { variants: VariantResult[
                     )
                   )}
                 </td>
-                <td className="px-3 py-1.5 font-mono whitespace-nowrap">{config ? [placeOf(protocol, config), unitOf(protocol, config, language)].filter(Boolean).join(' · ') : '—'}</td>
+                <td className="px-3 py-1.5 digits whitespace-nowrap">{config ? [placeOf(protocol, config), unitOf(protocol, config, language)].filter(Boolean).join(' · ') : '—'}</td>
                 {devices && (
                   <td className="px-3 py-1.5">
                     {device ? (
@@ -324,25 +325,23 @@ function Table({ variants, base, devices, onDevice }: { variants: VariantResult[
 }
 
 /** 만든 자리에 결과를 남겨, 실행하지 못한 기기와 다음에 할 일을 바로 볼 수 있게 한다. */
-function Created({ base, variants, devices, onDevices, onCompare }: { base: BaseMap; variants: VariantResult[]; devices: Device[]; onDevices: (id: string) => void; onCompare: (ids: string[]) => void }) {
+function Created({ base, variants, devices, onDevices }: { base: BaseMap; variants: VariantResult[]; devices: Device[]; onDevices: (id: string) => void }) {
   const { t } = usePreferences();
   const first = variants.find((variant) => variant.device)?.device?.id;
   const made = variants.filter((variant) => !variant.error).length;
   const running = devices.filter((device) => device.running && variants.some((variant) => variant.device?.id === device.config.id)).map((device) => device.config.id);
   return (
     <>
-      <h2 className="text-sm font-semibold">{t(`변형 ${made}개를 만들었습니다. 실행 중인 기기 ${running.length}대`, `Created ${made} variant(s), ${running.length} device(s) running`)}</h2>
+      <h2 className="text-[14.5px] font-semibold tracking-[-0.012em]">{t('복제본 {0}개를 만들었습니다. 실행 중인 서버 {1}대', 'Created {0} variant(s), {1} device(s) running', [made, running.length])}</h2>
       <Table variants={variants} base={base} devices={devices} onDevice={onDevices} />
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={!running.length} onClick={() => onCompare(running)}>
-          {t('기준 맵으로 비교', 'Compare with the base map')}
+      {first && (
+        <Button variant="outline" className="self-start" onClick={() => onDevices(first)}>
+          {t('서버 보기', 'Open devices')}
         </Button>
-        {first && (
-          <Button variant="outline" onClick={() => onDevices(first)}>
-            {t('기기 보기', 'Open devices')}
-          </Button>
-        )}
-      </div>
+      )}
     </>
   );
 }
+
+const kindName = (kind: string, t: Translate) =>
+  ({ area: t('영역', 'area'), address: t('주소', 'address'), type: t('타입', 'type'), order: t('순서', 'order'), scale: t('배율', 'scale'), offset: t('오프셋', 'offset'), byte: t('바이트 위치', 'byte') })[kind] ?? kind;

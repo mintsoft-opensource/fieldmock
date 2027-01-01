@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use common::{call, free_tcp_port, running};
 use fieldmock_engine::Engine;
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use rand::Rng;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -88,6 +90,16 @@ async fn the_built_in_broker_publishes_points_and_takes_writes() {
     stream.write_all(b"\x32\x14\x00\x0eplant/temp/set\x00\x0930").await.unwrap();
     until(&mut stream, b"\x40\x02\x00\x09").await;
     until(&mut stream, b"\x30\x0e\x00\x0aplant/temp30").await;
+
+    // 브로커가 스스로 보낸 것은 클라이언트로 세지 않는다
+    let clients = call(&engine, "get_clients", json!({"id": "d1"})).await["clients"].take();
+    let peers: Vec<_> = clients
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|client| client["peer"].as_str().unwrap())
+        .collect();
+    assert_eq!(peers, [stream.local_addr().unwrap().to_string()]);
 
     call(&engine, "write_point", json!({"device": "d1", "point": "temperature", "value": -4})).await;
     until(&mut stream, b"\x30\x0e\x00\x0aplant/temp-4").await;
@@ -305,4 +317,56 @@ async fn topics_are_checked() {
         let issues = call(&engine, "check_map", json!({"map": map})).await;
         assert_eq!(issues["issues"].as_array().unwrap().is_empty(), good, "{at}");
     }
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    for payload in ["json", "plain"] {
+        let port = free_tcp_port();
+        let map = json!({"id": "line", "name": "Line", "family": "mqtt", "points": [
+            {"name": "temperature", "at": "plant/temp", "type": "float32", "source": {"kind": "fixed", "value": 21.5}},
+            {"name": "speed", "at": "plant/speed", "type": "int16", "scale": 0.1, "source": {"kind": "fixed", "value": -45.6}},
+            {"name": "total", "at": "plant/total", "type": "uint64", "source": {"kind": "fixed", "value": 18_446_744_073_709_551_615_u64}},
+            {"name": "running", "at": "plant/running", "type": "bool", "source": {"kind": "fixed", "value": true}},
+            {"name": "label", "at": "plant/label", "type": "string", "length": 12, "source": {"kind": "fixed", "value": "펌프 1"}}
+        ]});
+        let options = json!({"payload": payload, "username": "me", "password": "secret"});
+        let (dir, engine) = running(map, json!({"protocol": "mqtt", "port": port, "options": options})).await;
+        let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+        let first = [
+            ("temperature", "21.5"),
+            ("speed", "-45.6"),
+            ("total", "18446744073709551615"),
+            ("running", "true"),
+            ("label", "펌프 1"),
+        ];
+        let then = [
+            ("temperature", "-3.25"),
+            ("speed", "12.3"),
+            ("total", "7"),
+            ("running", "false"),
+            ("label", "ab"),
+        ];
+        for (name, value) in first {
+            let index = poll.find(name).unwrap();
+            assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name} {payload}");
+        }
+        for (name, value) in then {
+            let index = poll.find(name).unwrap();
+            let raw = poll.encode(index, value).unwrap();
+            poll.write(index, raw).await.unwrap();
+            assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name} {payload}");
+        }
+        call(&engine, "stop_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_err());
+        call(&engine, "start_device", json!({"id": "d1"})).await;
+        assert!(poll.read(0).await.is_ok());
+    }
+    let (_dir, _engine, port) = broker(json!({"username": "me", "password": "secret"})).await;
+    let device = serde_json::from_value(
+        json!({"id": "d", "name": "D", "map": "m", "port": port, "protocol": "mqtt", "options": {"username": "me", "password": "no"}}),
+    )
+    .unwrap();
+    let mut client = fieldmock_engine::client::Client::mqtt(([127, 0, 0, 1], port).into(), &device, Duration::from_secs(2));
+    assert!(matches!(client.connect().await, Err(Failure::Exception(4 | 5))));
 }

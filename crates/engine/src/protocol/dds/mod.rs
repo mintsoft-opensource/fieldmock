@@ -9,11 +9,13 @@ use fieldmock_core::{Point, Value};
 use rustdds::no_key::{DataWriter, SerializerAdapter};
 use rustdds::policy::{Durability, History, Reliability};
 use rustdds::{CDRSerializerAdapter, DomainParticipant, DomainParticipantBuilder, Publisher, QosPolicies, QosPolicyBuilder, TopicKind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, Transport, transport};
 use crate::bank::Slot;
 use crate::workspace::DeviceConfig;
+
+pub mod client;
 
 const TYPE_NAME: &str = "FieldMock::Point";
 
@@ -100,7 +102,7 @@ async fn network(text: &str) -> Result<IpAddr, String> {
 }
 
 /// 토픽의 타입. IDL: `module FieldMock { struct Point { string name; double value; string text; long long timestamp; }; };`
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Sample {
     name: String,
     value: f64,
@@ -126,6 +128,25 @@ impl Sample {
 type Adapter = CDRSerializerAdapter<Sample>;
 type Writer = DataWriter<Sample, Adapter>;
 
+fn join(domain: u16, network: Option<IpAddr>) -> Result<DomainParticipant, String> {
+    let mut builder = DomainParticipantBuilder::new(domain);
+    if let Some(address) = network {
+        builder = builder.with_only_networks([address]);
+    }
+    builder.build().map_err(|error| format!("cannot join DDS domain {domain}: {error}"))
+}
+
+/// 늦게 들어온 구독자도 마지막 값을 받는다
+fn qos() -> QosPolicies {
+    QosPolicyBuilder::new()
+        .reliability(Reliability::Reliable {
+            max_blocking_time: rustdds::Duration::from_millis(100),
+        })
+        .durability(Durability::TransientLocal)
+        .history(History::KeepLast { depth: 1 })
+        .build()
+}
+
 struct Station {
     ctx: Context,
     qos: QosPolicies,
@@ -137,19 +158,8 @@ struct Station {
 impl Station {
     fn open(ctx: Context, domain: u16, network: Option<IpAddr>) -> Result<Self, String> {
         let failed = |error| format!("cannot join DDS domain {domain}: {error}");
-        let mut builder = DomainParticipantBuilder::new(domain);
-        if let Some(address) = network {
-            builder = builder.with_only_networks([address]);
-        }
-        let participant = builder.build().map_err(failed)?;
-        // 늦게 들어온 구독자도 마지막 값을 받는다
-        let qos = QosPolicyBuilder::new()
-            .reliability(Reliability::Reliable {
-                max_blocking_time: rustdds::Duration::from_millis(100),
-            })
-            .durability(Durability::TransientLocal)
-            .history(History::KeepLast { depth: 1 })
-            .build();
+        let participant = join(domain, network)?;
+        let qos = qos();
         let publisher = participant.create_publisher(&qos).map_err(failed)?;
         Ok(Station {
             ctx,
@@ -188,6 +198,7 @@ impl Station {
             self.ctx.log(Record {
                 peer: self.ctx.endpoint().to_string(),
                 device: Some(device.clone()),
+                unasked: true,
                 request: &payload,
                 summary,
                 ..Record::default()

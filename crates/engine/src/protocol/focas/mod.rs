@@ -11,6 +11,8 @@ use crate::bank::{Bank, Slot};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
+pub mod client;
+
 const SYNC: [u8; 4] = [0xa0; 4];
 const MAX_REQUEST: usize = 8192;
 /// 응답 하나에 담는 데이터의 한계. 길이 필드가 16비트다.

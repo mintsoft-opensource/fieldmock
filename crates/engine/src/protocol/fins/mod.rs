@@ -13,6 +13,7 @@ use crate::bank::Slot;
 use crate::workspace::DeviceConfig;
 
 mod area;
+pub(crate) mod client;
 mod command;
 
 /// FINS 프레임의 최대 길이 (Ethernet)

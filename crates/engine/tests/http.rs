@@ -1,5 +1,7 @@
 mod common;
 
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use std::time::Duration;
 
 use common::{call, free_tcp_port, running, workspace};
@@ -172,4 +174,48 @@ async fn paths_are_checked() {
         let issues = call(&engine, "check_map", json!({"map": map})).await;
         assert_eq!(issues["issues"].as_array().unwrap().is_empty(), good, "{at}");
     }
+}
+
+#[tokio::test]
+async fn the_built_in_client_reads_and_writes() {
+    let fixed = |value: Json| json!({"kind": "fixed", "value": value});
+    let port = free_tcp_port();
+    let map = json!({"id": "line", "name": "Line", "family": "http", "points": [
+        {"name": "temperature", "at": "/api/온도 1", "type": "float32", "source": fixed(json!(21.5))},
+        {"name": "speed", "at": "/api/speed", "type": "int16", "scale": 0.1, "source": fixed(json!(-45.6))},
+        {"name": "total", "at": "/api/total", "type": "uint64", "source": fixed(json!(u64::MAX))},
+        {"name": "running", "at": "/api/running", "type": "bool", "source": fixed(json!(true))},
+        {"name": "label", "at": "/api/label", "type": "string", "length": 12, "source": fixed(json!("펌프 1"))},
+        {"name": "sealed", "at": "/api/sealed", "type": "uint16", "access": "r"}
+    ]});
+    let (dir, engine) = running(map, json!({"protocol": "http", "port": port})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    for (name, value) in [
+        ("temperature", "21.5"),
+        ("speed", "-45.6"),
+        ("total", "18446744073709551615"),
+        ("running", "true"),
+        ("label", "펌프 1"),
+    ] {
+        let index = poll.find(name).unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    for (name, value) in [
+        ("temperature", "-3.25"),
+        ("speed", "12.3"),
+        ("total", "7"),
+        ("running", "false"),
+        ("label", "ab"),
+    ] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, value).unwrap();
+        poll.write(index, raw).await.unwrap();
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), value, "{name}");
+    }
+    let sealed = poll.find("sealed").unwrap();
+    assert_eq!(poll.write(sealed, vec![1]).await.err(), Some(Failure::Status("405".into())));
+    call(&engine, "stop_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_err());
+    call(&engine, "start_device", json!({"id": "d1"})).await;
+    assert!(poll.read(0).await.is_ok());
 }

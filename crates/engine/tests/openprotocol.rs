@@ -5,6 +5,8 @@ mod common;
 use std::time::Duration;
 
 use common::{call, free_tcp_port, running};
+use fieldmock_engine::client::Failure;
+use fieldmock_engine::poll::Poll;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -170,4 +172,72 @@ async fn a_silent_client_and_one_that_never_acknowledges_are_dropped() {
     assert!(!deaf.is_closed(8).await, "closed too early");
     assert!(deaf.is_closed(4).await);
     assert!(silent.is_closed(8).await);
+}
+
+#[tokio::test]
+async fn the_built_in_client_keeps_the_last_result_and_selects_a_parameter_set() {
+    let mut map = map();
+    let points = map["points"].as_array_mut().unwrap();
+    points.push(
+        json!({"name": "vin", "at": "0061.04", "type": "string", "length": 25, "source": {"kind": "fixed", "value": "KPOL3456JKLO897"}}),
+    );
+    points.push(json!({"name": "angle", "at": "0061.19", "type": "uint32", "source": {"kind": "fixed", "value": 95}}));
+    let (dir, engine, _) = start(map, json!({})).await;
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    // 체결이 있기 전에는 값이 없다. 기다린 뒤에도 접속은 남는다
+    let nothing = Failure::Io("no tightening result has arrived yet".into());
+    assert_eq!(poll.read(1).await.err(), Some(nothing));
+    call(&engine, "write_point", json!({"device": "d1", "point": "id", "value": 42})).await;
+    for (index, want) in ["3", "7.39", "42", "KPOL3456JKLO897", "95"].into_iter().enumerate() {
+        assert_eq!(poll.read(index).await.unwrap().value.to_string(), want);
+        assert_eq!(poll.unlockable(&poll.points()[index]), index == 0);
+    }
+    let raw = poll.encode(0, "12").unwrap();
+    poll.write(0, raw).await.unwrap();
+    // 고른 세트는 다음 체결부터 결과에 실린다
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "3");
+    // 유지 메시지를 보내 15초가 지나도 끊기지 않고, 그 사이의 체결도 확인한다
+    sleep(Duration::from_secs(8)).await;
+    call(&engine, "write_point", json!({"device": "d1", "point": "id", "value": 43})).await;
+    sleep(Duration::from_secs(12)).await;
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "12");
+    assert_eq!(poll.read(2).await.unwrap().value.to_string(), "43");
+    let frames = call(&engine, "get_frames", json!({})).await.to_string();
+    assert!(!frames.contains("closed"), "{frames}");
+    let clients = call(&engine, "get_clients", json!({"id": "d1"})).await;
+    // 구독과 세트 고르기
+    assert_eq!(clients["clients"][0]["requests"].as_u64(), Some(2), "{clients}");
+    let raw = poll.encode(0, "1000").unwrap();
+    assert!(poll.write(0, raw).await.is_err());
+}
+
+#[tokio::test]
+async fn a_controller_that_falls_silent_is_not_read_from_memory() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (dir, engine) = common::workspace(map()).await;
+    let device = json!({"id": "d1", "name": "D1", "map": map()["id"], "protocol": "open-protocol", "port": port});
+    call(&engine, "save_device", json!({"create": true, "device": device})).await;
+    let controller = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buffer = [0; 200];
+        for reply in [
+            "00570002001         010001020103controller                ",
+            "002400050010        0060",
+        ] {
+            assert!(stream.read(&mut buffer).await.unwrap() > 0);
+            let text = format!("{:04}{}\0", reply.len(), &reply[4..]);
+            stream.write_all(text.as_bytes()).await.unwrap();
+        }
+        let fields = "0100010201".to_string() + "03" + &" ".repeat(25) + "04" + &" ".repeat(25) + "0500" + "06003";
+        let text = format!("{:04}00610010        {fields}\0", 20 + fields.len());
+        stream.write_all(text.as_bytes()).await.unwrap();
+        // 접속은 열어 둔 채 아무 말도 하지 않는다
+        while stream.read(&mut buffer).await.is_ok_and(|count| count > 0) {}
+    });
+    let mut poll = Poll::open(dir.path(), "d1", None).unwrap();
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "3");
+    sleep(Duration::from_secs(18)).await;
+    assert!(poll.read(0).await.is_err());
+    controller.await.unwrap();
 }

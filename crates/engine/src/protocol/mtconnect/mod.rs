@@ -12,6 +12,7 @@ use crate::protocol::http::server::{self, Call, Reply};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Running, Starting, Support};
 
 mod agent;
+pub mod client;
 
 use agent::{Agent, BUFFER, Category, Fail};
 
