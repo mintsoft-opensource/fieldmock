@@ -2,8 +2,8 @@
 
 python3 tests/installed.py <installed app> <folder for screenshots>
 
-Linux and Windows need `tauri-driver` and the platform's WebDriver. macOS has none, so there the app is
-only opened on the example folder, read over Modbus and photographed.
+Linux needs `tauri-driver` and WebKitWebDriver, Windows needs pywinauto and Pillow. macOS has no driver, so
+there the app is only opened on the example folder, read over Modbus and photographed.
 """
 
 import base64
@@ -20,7 +20,6 @@ from pathlib import Path
 
 APP, SHOTS = str(Path(sys.argv[1]).resolve()), Path(sys.argv[2])
 DRIVER = "http://127.0.0.1:4444"
-DEBUGGER = "127.0.0.1:9222"
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 
 
@@ -67,8 +66,6 @@ def humidity():
 class Page:
     def __init__(self):
         wanted = {"browserName": "wry", "tauri:options": {"application": APP}}
-        if os.name == "nt":
-            wanted = {"browserName": "webview2", "ms:edgeOptions": {"debuggerAddress": DEBUGGER}}
         self.session = "/session/" + request("POST", "/session", {"capabilities": {"alwaysMatch": wanted}})["sessionId"]
 
     def run(self, script, *args):
@@ -103,16 +100,9 @@ class Page:
 
 
 def drive():
-    page = app = None
-    if os.name == "nt":
-        # 드라이버가 띄우게 하면 웹뷰의 디버그 포트를 찾지 못해, 먼저 띄우고 그 포트에 붙는다
-        app = subprocess.Popen([APP], env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9222"})
-        driver = subprocess.Popen(["msedgedriver.exe", "--port=4444"])
-    else:
-        driver = subprocess.Popen(["tauri-driver"])
+    driver = subprocess.Popen(["tauri-driver"])
+    page = None
     try:
-        if app:
-            until(lambda: urllib.request.urlopen(f"http://{DEBUGGER}/json/version", timeout=3).read(), "the webview", 60)
         until(lambda: request("GET", "/status") is not None, "the driver")
         page = Page()
         page.run("window.failures=[];addEventListener('error',e=>failures.push(String(e.message)));addEventListener('unhandledrejection',e=>failures.push(String(e.reason)))")
@@ -127,7 +117,7 @@ def drive():
         page.type("//input[@data-field='name']", "습도 값\ue007")
         page.shot("2-map")
         page.click("//button[@id='save-map']")
-        until(lambda: any("습도 값" in one.read_text("utf-8") for one in Path.home().glob("**/FieldMock/maps/temp-sensor.yaml")), "the map is saved")
+        until(saved, "the map is saved")
         page.click("//nav//button[starts-with(normalize-space(.), 'Server') or starts-with(normalize-space(.), '서버')]")
         page.shot("3-server")
         page.click("//nav//button[starts-with(normalize-space(.), 'Clients') or starts-with(normalize-space(.), '클라이언트')]")
@@ -140,18 +130,66 @@ def drive():
         if page:
             page.shot("failed")
             print(page.text()[:3000], flush=True)
-        elif app:
-            print("app ended with", app.poll(), flush=True)
-            subprocess.run(["tasklist"])
-            grab = "Add-Type -A System.Windows.Forms,System.Drawing;$b=[Windows.Forms.SystemInformation]::VirtualScreen;$i=New-Object Drawing.Bitmap $b.Width,$b.Height;[Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size);$i.Save('%s')"
-            subprocess.run(["powershell", "-Command", grab % (SHOTS / "desktop.png").resolve()])
         raise
     finally:
         if page:
             request("DELETE", page.session)
         driver.terminate()
-        if app:
-            app.terminate()
+
+
+def saved():
+    return "습도 값" in (Path.home() / "Documents" / "FieldMock" / "maps" / "temp-sensor.yaml").read_text("utf-8")
+
+
+def hands():
+    """The same steps with the real mouse and keyboard. WebView2 refused the WebDriver on the build machines."""
+    from pywinauto import Desktop, keyboard
+    from PIL import ImageGrab
+
+    app = subprocess.Popen([APP])
+    window = Desktop(backend="uia").window(title="FieldMock", control_type="Window")
+
+    def click(**what):
+        found = window.child_window(**what, found_index=0)
+        found.wait("visible enabled", 30)
+        found.click_input()
+        time.sleep(0.7)
+
+    def shot(name):
+        ImageGrab.grab().save(SHOTS / f"{name}.png")
+        print("ok ", name, flush=True)
+
+    try:
+        window.wait("visible", 60)
+        window.maximize()
+        shot("1-welcome")
+        click(title="Start with the example", control_type="Button")
+        until(humidity, "the server answers")
+        click(title_re=".*온습도.*", control_type="Button")
+        click(title="humidity")
+        name = window.child_window(title="Name", control_type="Edit")
+        if not name.exists(3):
+            click(title="Details", control_type="Button")
+        name.click_input()
+        keyboard.send_keys("^a습도{SPACE}값{ENTER}")
+        shot("2-map")
+        click(auto_id="save-map")
+        until(saved, "the map is saved")
+        click(title_re="Server .*", control_type="Button")
+        shot("3-server")
+        click(title_re="Clients .*", control_type="Button")
+        click(title="Add simulator", control_type="Button")
+        time.sleep(2)
+        shot("4-clients")
+        window.child_window(title_re="Simulator 1.*", found_index=0).wait("visible", 10)
+        window.close()
+        app.wait(20)
+    except BaseException:
+        shot("failed")
+        window.print_control_identifiers(depth=14)
+        raise
+    finally:
+        app.kill()
 
 
 def look():
@@ -174,5 +212,5 @@ def look():
 if (Path.home() / ".fieldmock").exists():
     sys.exit("~/.fieldmock exists: this writes to the home folder, so run it only on a fresh machine")
 SHOTS.mkdir(parents=True, exist_ok=True)
-look() if sys.platform == "darwin" else drive()
+{"darwin": look, "win32": hands}.get(sys.platform, drive)()
 print("the installed app works")
