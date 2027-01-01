@@ -37,6 +37,11 @@ impl Feed {
         self.heard.is_none_or(|heard| heard.elapsed() > limit)
     }
 
+    /// 그사이 다른 클라이언트가 읽어 갔으면 덜 받은 프레임의 나머지는 오지 않는다
+    pub fn cut(&mut self) {
+        self.rest.clear();
+    }
+
     /// 값을 쓴 뒤에는 그 전에 받은 프레임을 쓰지 않는다
     pub fn forget(&mut self) {
         self.last = None;

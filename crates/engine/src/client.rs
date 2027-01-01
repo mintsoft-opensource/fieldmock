@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 
@@ -55,7 +56,12 @@ pub enum Failure {
     Io(String),
 }
 
-type Port = Mutex<Option<Box<dyn Stream>>>;
+#[derive(Default)]
+struct Port {
+    stream: Mutex<Option<Box<dyn Stream>>>,
+    /// 마지막으로 읽은 클라이언트
+    reader: AtomicU64,
+}
 type Line = Arc<Port>;
 
 /// 직렬 포트와 UDP 를 받는 포트는 한 번만 열 수 있어, 같은 포트를 같은 설정으로 쓰는 클라이언트는 연결을 나눠 쓴다
@@ -187,6 +193,8 @@ pub struct Client {
     wire: Wire,
     unit: u8,
     wait: Duration,
+    /// 포트를 나눠 쓰는 클라이언트를 구별한다
+    id: u64,
     line: Line,
     /// 접속해 있으면 이쪽 소켓의 주소나 직렬 포트
     local: Option<String>,
@@ -424,6 +432,7 @@ impl Client {
             wire,
             unit,
             wait,
+            id: rand::random(),
             line,
             local: None,
             transaction: 0,
@@ -462,7 +471,7 @@ impl Client {
         if ![Wire::OpcUa, Wire::Focas].contains(&self.wire) {
             return None;
         }
-        let mut stream = self.line.try_lock().ok()?.take()?;
+        let mut stream = self.line.stream.try_lock().ok()?.take()?;
         let mut channel = std::mem::replace(&mut self.channel, opcua::Session::new(self.life));
         let (wait, wire) = (self.wait, self.wire);
         self.local = None;
@@ -481,7 +490,7 @@ impl Client {
 
     pub async fn connect(&mut self) -> Result<(), Failure> {
         let line = self.line.clone();
-        let mut stream = line.lock().await;
+        let mut stream = line.stream.lock().await;
         timeout(self.patience(), self.link(&mut stream))
             .await
             .unwrap_or(Err(Failure::Timeout))
@@ -947,7 +956,7 @@ impl Client {
     /// 쉬는 동안 서버가 세션을 버렸으면 다음 요청은 새로 접속해 보낸다
     async fn settle<T>(&mut self, result: Result<T, Failure>) -> Result<T, Failure> {
         if matches!(result, Err(Failure::Io(_))) {
-            *self.line.lock().await = None;
+            *self.line.stream.lock().await = None;
             self.local = None;
         }
         result
@@ -963,7 +972,7 @@ impl Client {
             self.keep_frames();
             if let Err(failure) = self.channel.opened(&reply) {
                 // 채널이 낡은 채로 접속을 두면 다음 요청도 같은 갱신에서 막힌다
-                *self.line.lock().await = None;
+                *self.line.stream.lock().await = None;
                 self.local = None;
                 return Err(failure);
             }
@@ -990,7 +999,10 @@ impl Client {
         self.received.clear();
         let line = self.line.clone();
         // 다른 클라이언트가 포트를 쓰는 동안은 기다리는 시간에 넣지 않는다
-        let mut stream = line.lock().await;
+        let mut stream = line.stream.lock().await;
+        if line.reader.swap(self.id, Ordering::Relaxed) != self.id {
+            self.feed.cut();
+        }
         let mut wait = self.patience();
         if let Some((every, size)) = self.flow() {
             if self.feed.is_stale(every, size) {
@@ -1411,5 +1423,33 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(two.read(Area::Holding, 0, 1).await, Ok(vec![0x089d]));
         answers.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn clients_of_one_scale_do_not_join_two_frames() {
+        let (mut far, near) = SerialStream::pair().unwrap();
+        let device: DeviceConfig = serde_json::from_value(json!({
+            "id": "s", "name": "s", "map": "m", "port": 1, "unitId": 1, "protocol": "toledo",
+            "options": {"serial": near.name().unwrap(), "baud": 0, "checksum": false, "intervalMs": 20}
+        }))
+        .unwrap();
+        drop(near);
+        let wait = Duration::from_millis(400);
+        let (mut one, mut two) = (Client::serial(device.clone(), wait), Client::serial(device, wait));
+        one.connect().await.unwrap();
+        two.connect().await.unwrap();
+        let frame = |digit: u8| [&[2, 0x22, 0x20, 0x20][..], &[digit; 12], b"\r"].concat();
+        let (head, tail) = (|digit| frame(digit)[..7].to_vec(), |digit| frame(digit)[7..].to_vec());
+        far.write_all(&[frame(b'1'), head(b'2')].concat()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(one.send(&[]).await, Ok(frame(b'1')));
+        far.write_all(&[tail(b'2'), frame(b'3'), head(b'4')].concat()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(two.send(&[]).await, Ok(frame(b'3')));
+        // 첫째가 가진 2의 앞부분에 4의 뒷부분이 이어지면 없던 무게가 된다
+        far.write_all(&tail(b'4')).await.unwrap();
+        assert_eq!(one.send(&[]).await, Err(Failure::Timeout));
+        far.write_all(&frame(b'5')).await.unwrap();
+        assert_eq!(one.send(&[]).await, Ok(frame(b'5')));
     }
 }
