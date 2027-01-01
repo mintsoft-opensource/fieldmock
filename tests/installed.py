@@ -8,7 +8,6 @@ there the app is only opened on the example folder, read over Modbus and photogr
 
 import base64
 import json
-import os
 import socket
 import struct
 import subprocess
@@ -167,9 +166,11 @@ def hands():
         until(humidity, "the server answers")
         click(title_re=".*온습도.*", control_type="Button")
         click(title="humidity")
-        name = window.child_window(title="Name", control_type="Edit")
-        if not name.exists(3):
+        drawer = window.child_window(title="Edit point", control_type="Group")
+        if not drawer.exists(3):
             click(title="Details", control_type="Button")
+        # 입력 칸은 적힌 값으로 찾는다
+        name = drawer.child_window(title="humidity", control_type="Edit")
         name.click_input()
         keyboard.send_keys("^a습도{SPACE}값{ENTER}")
         shot("2-map")
