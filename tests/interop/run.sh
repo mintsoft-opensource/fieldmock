@@ -6,11 +6,13 @@ cd "$(dirname "$0")/../.."
 binary=$1
 shift
 failed=()
+export PYTHONUTF8=1
 
 check() { # 이름 파이썬버전 [패키지...]
   local name=$1 python=$2 with=() log status try
   shift 2
   for package in "$@"; do with+=(--with "$package"); done
+  [[ ${OS:-} == Windows_NT ]] && with+=(--with pywinpty==3.1.2)
   if ((${#only[@]})) && [[ ! " ${only[*]} " == *" $name "* ]]; then return; fi
   for try in 1 2 3; do
     log=$(uv run -q --no-project --python "$python" ${with[@]+"${with[@]}"} python "tests/interop/$name.py" "$binary" 2>&1)

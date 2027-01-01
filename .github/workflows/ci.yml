@@ -65,5 +65,5 @@ jobs:
           enable-cache: false
       - run: uv run --no-project --python 3.13 --with pymodbus==3.17.0 --with mcp==2.4.1 python tests/interop.py target/debug/fieldmock
       - name: Read the other protocols with independent clients
-        if: runner.os != 'Windows'
-        run: tests/interop/run.sh target/debug/fieldmock
+        shell: bash
+        run: tests/interop/run.sh target/debug/fieldmock${{ runner.os == 'Windows' && '.exe' || '' }}

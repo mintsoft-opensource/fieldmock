@@ -1,8 +1,7 @@
-"""Runs FieldMock's own client (fieldmock poll) against a server made by others. Needs a pseudo terminal, so not on Windows."""
+"""Runs FieldMock's own client (fieldmock poll) against a server made by others. Writing needs a pseudo terminal."""
 
 import os
 import pathlib
-import pty
 import subprocess
 import sys
 import tempfile
@@ -10,6 +9,11 @@ import threading
 import time
 
 import yaml
+
+if os.name == "nt":
+    import winpty
+else:
+    import pty
 
 
 class Poller:
@@ -32,6 +36,32 @@ class Poller:
             assert (" ! " in rows[name]) if value is None else (f" {value} " in rows[name]), (name, value, rows[name])
 
     def write(self, values):
+        return self.write_windows(values) if os.name == "nt" else self.write_unix(values)
+
+    def write_windows(self, values):
+        # wide enough that no line wraps
+        client = winpty.PtyProcess.spawn(self.command, dimensions=(200, 400))
+        shown = []
+
+        def drain():
+            try:
+                while True:
+                    shown.append(client.read(4096))
+            except EOFError:
+                pass
+
+        threading.Thread(target=drain, daemon=True).start()
+        for name, value in values.items():
+            client.write(f"write {name} {value}\r\n")
+            time.sleep(0.3)
+        client.write("q\r\n")
+        end = time.monotonic() + 10
+        while client.isalive():
+            assert time.monotonic() < end, "the client did not end"
+            time.sleep(0.05)
+        return "".join(shown)
+
+    def write_unix(self, values):
         main, side = pty.openpty()
         client = subprocess.Popen(self.command, stdin=side, stdout=side, stderr=side)
 
