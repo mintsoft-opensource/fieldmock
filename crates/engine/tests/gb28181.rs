@@ -407,6 +407,18 @@ async fn the_platform_trusts_only_the_registered_camera_and_says_when_a_query_is
         config[key] = json!(value);
     }
     call(&engine, "save_device", json!({"create": true, "device": config})).await;
+    // 우리 MD5 가 아닌 것으로 답을 구한다. 윈도우에서는 파이썬이 늦게 떠서 기기를 읽기 전에 띄워 둔다
+    let script = format!(
+        "import hashlib,sys;h=lambda t:hashlib.md5(t.encode()).hexdigest();print('ready',flush=True);n=sys.stdin.read();print(h(h('{DEVICE}:3402000000:12345678')+':'+n+':'+h('REGISTER:sip:x')),end='')"
+    );
+    let mut hasher = std::process::Command::new("python3")
+        .args(["-c", &script])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = [0; 5];
+    std::io::Read::read_exact(hasher.stdout.as_mut().unwrap(), &mut ready).unwrap();
     let path = dir.path().to_path_buf();
     let reading = tokio::spawn(async move {
         let mut poll = Poll::open(&path, "d1", None).unwrap();
@@ -449,19 +461,9 @@ async fn the_platform_trusts_only_the_registered_camera_and_says_when_a_query_is
         let text = tell("MESSAGE", kind, "", &notify(kind, "<AlarmPriority>4</AlarmPriority>\r\n"));
         assert_eq!(status(&exchange(&stranger, &text).await), "403", "{kind}");
     }
-    let hash = |text: String| {
-        let output = std::process::Command::new("python3")
-            .args([
-                "-c",
-                "import hashlib,sys;print(hashlib.md5(sys.argv[1].encode()).hexdigest(),end='')",
-                &text,
-            ])
-            .output()
-            .unwrap();
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let secret = hash(format!("{DEVICE}:3402000000:12345678"));
-    let response = hash(format!("{secret}:{nonce}:{}", hash("REGISTER:sip:x".into())));
+    std::io::Write::write_all(&mut hasher.stdin.take().unwrap(), nonce.as_bytes()).unwrap();
+    let response = String::from_utf8(hasher.wait_with_output().unwrap().stdout).unwrap();
+    let response = response.trim();
     let right = format!(
         "Authorization: Digest nonce=\"{nonce}\", username=\"{DEVICE}\", realm=\"3402000000\", uri=\"sip:x\", response=\"{response}\"\r\n"
     );

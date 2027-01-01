@@ -23,7 +23,8 @@ use crate::workspace::DeviceConfig;
 /// 답이 없던 기기는 4초 안에 등록을 다시 보낸다
 const REGISTRATION: Duration = Duration::from_secs(6);
 const ANSWER: Duration = Duration::from_secs(3);
-pub const LONGEST: Duration = Duration::from_secs(10);
+/// 등록을 기다리고 답을 기다리는 시간을 더한 것보다 넉넉해야 까닭을 알릴 수 있다
+pub const LONGEST: Duration = Duration::from_secs(12);
 const EXPIRES: u32 = 3600;
 /// 기억하는 기기의 수. 누구나 아무 번호로 보낼 수 있다
 const MOST: usize = 500;
