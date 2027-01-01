@@ -7,8 +7,6 @@ import asyncio
 import socket
 import sys
 
-from simulator import free_port
-
 try:
     from bacpypes3.ipv4.app import NormalApplication
     from bacpypes3.local.analog import AnalogInputObject, AnalogOutputObject, AnalogValueObject
@@ -34,9 +32,13 @@ POINTS = [
 
 
 async def main():
-    port = free_port(socket.SOCK_DGRAM)
+    # without its own socket, bacpypes3 on Windows takes every request for a broadcast and does not answer
+    line = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    line.bind(("127.0.0.1", 0))
+    line.setblocking(False)
+    port = line.getsockname()[1]
     device = DeviceObject(objectIdentifier=("device", 77), objectName="AHU", vendorIdentifier=999)
-    app = NormalApplication(device, IPv4Address(f"127.0.0.1:{port}"))
+    app = NormalApplication(device, IPv4Address(f"127.0.0.1:{port}"), bind_socket=line)
     commandable = {"relinquishDefault": 0.0}
     objects = {
         "supply": AnalogInputObject(objectIdentifier=("analog-input", 1), objectName="supply", presentValue=12.5),

@@ -22,7 +22,7 @@ check() { # 이름 파이썬버전 [패키지...]
     sleep $((try * 20))
   done
   if [[ $status -ne 0 || $log == *skipped* ]]; then
-    printf 'FAIL %s\n%s\n' "$name" "$(tail -20 <<<"$log")"
+    printf 'FAIL %s\n%s\n' "$name" "$(tail -60 <<<"$log")"
     failed+=("$name")
   else
     printf 'ok   %s %s\n' "$name" "$*"
@@ -36,8 +36,11 @@ check sunspec 3.13 pysunspec2==1.3.8 pyyaml==6.0.3
 check sunspec_storage 3.13 pysunspec2==1.3.8 pyyaml==6.0.3
 check s7 3.12 python-snap7==2.0.2
 check s7_client 3.12 python-snap7==2.0.2 pyyaml==6.0.3
-check ads 3.13 pyads==3.6.0
-check ads_client 3.13 pyads==3.6.0 pyyaml==6.0.3
+# 윈도우의 pyads 는 TwinCAT 이 까는 TcAdsDll.dll 없이는 돌지 않는다
+if [[ ${OS:-} != Windows_NT ]]; then
+  check ads 3.13 pyads==3.6.0
+  check ads_client 3.13 pyads==3.6.0 pyyaml==6.0.3
+fi
 check mc 3.13 pymcprotocol==0.3.0
 check fins 3.13 fins==1.0.5
 check enip 3.13 pylogix==1.1.8 pycomm3==1.2.16
