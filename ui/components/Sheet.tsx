@@ -1,13 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { ClipboardPasteIcon, CopyIcon, CopyPlusIcon, LockIcon, PanelRightIcon, PencilIcon, PlusIcon, SlidersHorizontalIcon, Trash2Icon } from 'lucide-react';
+import { ClipboardPasteIcon, CopyIcon, CopyPlusIcon, LockIcon, PencilIcon, PlusIcon, SlidersHorizontalIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Select } from '@/components/common';
-import { areaName, SHEETS } from '@/components/Editor';
-import { sourceText } from '@/components/Inspector';
-import { PointDialog } from '@/components/PointDialog';
+import { SHEETS } from '@/components/Editor';
+import { areaName, sourceText } from '@/components/Inspector';
 import { Button } from '@/components/ui/button';
 import { RightClick } from '@/components/ui/context-menu';
 import { formatAddress, parseAddress } from '@/lib/address';
@@ -38,7 +37,8 @@ export function Sheet({
   onSelect,
   onChange,
   onDuplicate,
-  onDetails,
+  onEdit,
+  focusAfterMenu,
   say,
   fail,
 }: {
@@ -56,8 +56,10 @@ export function Sheet({
   onChange: (edit: (map: BaseMap) => BaseMap) => void;
   /** 맵 전체를 복제한다 */
   onDuplicate: () => void;
-  /** 상세 서랍을 연다 */
-  onDetails: () => void;
+  /** 고른 항목을 서랍에서 고친다 */
+  onEdit: () => void;
+  /** 메뉴를 닫고 초점을 받을 서랍의 칸 */
+  focusAfterMenu: () => HTMLElement | null | undefined;
   say: (text: string) => void;
   fail: (error: unknown) => void;
 }) {
@@ -84,8 +86,6 @@ export function Sheet({
   const [offer, setOffer] = useState(false);
   /** 오른쪽 클릭한 칸. 키보드로 메뉴를 열면 null 이고 커서가 있는 칸을 쓴다 */
   const [aim, setAim] = useState<number | null>(null);
-  /** 창에서 고치는 항목. index 가 null 이면 새 항목이다 */
-  const [form, setForm] = useState<{ index: number | null; point: Point } | null>(null);
   const columns = notation === 'hex' ? 16 : 10;
   const rows = Math.ceil(SPACE / columns);
   const slots = useMemo(() => slotsOf(points, area), [points, area]);
@@ -394,9 +394,6 @@ export function Sheet({
     void paste(event.clipboardData.getData('text'));
   };
 
-  // 창을 연 사이에 다른 곳에서 저장해 순서가 바뀌었거나 사라졌을 수 있다
-  const where = form && form.index !== null ? points.findIndex(({ name }) => name === form.point.name) : -1;
-  const at = where < 0 ? points.length : where;
   const here = (slots.get(cursor) ?? []).map(({ index }) => points[index]!);
   const held = here.find((point) => viewOf(point)?.held);
   const ordered = !bits && here.length === 1 && !/^(u?int8|bool)$/.test(here[0]!.type);
@@ -446,20 +443,29 @@ export function Sheet({
     { label: aimed.length ? t('값 수정', 'Edit value') : t('값 입력', 'Enter a value'), icon: <PencilIcon />, keys: 'Enter', disabled: !editable && !live, run: () => edit(undefined, spot) },
     ...(aimed.length
       ? aimed.map(({ index }) => ({
-          label: aimed.length > 1 ? `${t('항목 수정', 'Edit point')}: ${points[index]!.name}` : t('항목 수정', 'Edit point'),
+          label: [editable ? t('항목 수정', 'Edit point') : t('상세 보기', 'Details'), aimed.length > 1 && points[index]!.name].filter(Boolean).join(': '),
           icon: <SlidersHorizontalIcon />,
-          disabled: !editable,
-          run: () => setForm({ index, point: points[index]! }),
+          run: () => {
+            move(spot);
+            onSelect(index);
+            onEdit();
+          },
         }))
       : [
           {
             label: t('항목 추가', 'Add point'),
             icon: <PlusIcon />,
             disabled: !editable,
-            run: () => setForm({ index: null, point: tidyPoint({ name: uniqueName(points, `p${spot}`), area, address: spot, type: wanted || 'uint16', access: area === 'holding' || area === 'coil' ? 'rw' : 'r' }) }),
+            run: () => {
+              const made = tidyPoint({ name: uniqueName(points, `p${spot}`), area, address: spot, type: 'uint16', access: area === 'holding' || area === 'coil' ? 'rw' : 'r' });
+              const next = [...points, wanted && !blocker(points, made, wanted) ? tidyPoint({ ...made, type: wanted }) : made];
+              onChange((map) => ({ ...map, points: next }));
+              move(spot, false, slotsOf(next, area));
+              onEdit();
+              if (live) say(t('저장하면 서버에 반영됩니다', 'Save to apply it to the server'));
+            },
           },
         ]),
-    { label: t('상세 보기', 'Details'), icon: <PanelRightIcon />, disabled: !aimed.length, run: () => { if (aim !== null) move(aim); onDetails(); } },
     null,
     { label: t('복사', 'Copy'), icon: <CopyIcon />, keys: shortcut('C'), run: () => void copyText(taken()) },
     { label: t('붙여넣기', 'Paste'), icon: <ClipboardPasteIcon />, keys: shortcut('V'), run: () => void pasteText().then((text) => (text === null ? fail(t('클립보드를 읽을 수 없습니다. {0} 로 붙여넣으세요', 'The clipboard cannot be read here. Press {0} to paste', [shortcut('V')])) : paste(text))) },
@@ -670,7 +676,7 @@ export function Sheet({
           />
         )}
       </div>
-      <RightClick entries={entries} finalFocus={() => (form ? false : (grid.current?.querySelector('input') ?? grid.current))} onContextMenuCapture={() => setAim(null)} ref={grid} dir="ltr" role="grid" tabIndex={0} aria-rowcount={rows} aria-colcount={columns} aria-activedescendant={`cell-${cursor}`} aria-label={areaName(area, t)} className="min-h-0 flex-1 overflow-auto outline-none" onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste}>
+      <RightClick entries={entries} finalFocus={() => focusAfterMenu() ?? grid.current?.querySelector('input') ?? grid.current} onContextMenuCapture={() => setAim(null)} ref={grid} dir="ltr" role="grid" tabIndex={0} aria-rowcount={rows} aria-colcount={columns} aria-activedescendant={`cell-${cursor}`} aria-label={areaName(area, t)} className="min-h-0 flex-1 overflow-auto outline-none" onKeyDown={onKeyDown} onCopy={onCopy} onPaste={onPaste}>
         <div className="caption digits sticky top-0 z-[4] grid h-8 bg-card" style={{ ...template, minWidth: width }}>
           <span className="sticky start-0 border-e border-b bg-card" />
           {Array.from({ length: columns }, (_, column) => (
@@ -707,22 +713,6 @@ export function Sheet({
           </button>
         ))}
       </div>
-      {form && (
-        <PointDialog
-          map={map}
-          index={form.index === null ? null : at}
-          point={form.point}
-          onClose={() => setForm(null)}
-          onApply={(made) => {
-            if (form.index !== null && at === points.length) return fail(`no point named ${form.point.name}`);
-            const next = points.toSpliced(at, 1, made);
-            onChange((map) => ({ ...map, points: next }));
-            setArea(made.area);
-            move(made.address, false, slotsOf(next, made.area));
-            if (live) say(t('저장하면 서버에 반영됩니다', 'Save to apply it to the server'));
-          }}
-        />
-      )}
     </section>
   );
 }

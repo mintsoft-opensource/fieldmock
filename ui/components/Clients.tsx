@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { MonitorSmartphoneIcon, PlusIcon, RefreshCwIcon, SendIcon } from 'lucide-react';
+import { MonitorSmartphoneIcon, PlusIcon, RefreshCwIcon, SendIcon, Trash2Icon } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Chat } from '@/components/Chat';
 import { Empty } from '@/components/common';
@@ -111,9 +111,9 @@ export function Clients({ own: { simulators, setSimulators, ports, setPorts, lin
         {connected ? t('접속 중', 'Connected') : t('끊김', 'Disconnected')}
       </span>
     );
-  const row = (key: string, name: string, Icon: typeof SendIcon, connected: boolean | null, detail: string, active: boolean, choose: () => void) => (
-    <li key={key}>
-      <button aria-current={active} className={cn('flex min-h-[52px] w-full items-center gap-2.5 rounded-lg px-2 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', active ? 'chosen' : 'hover:bg-foreground/4')} onClick={choose}>
+  const row = (key: string, name: string, Icon: typeof SendIcon, connected: boolean | null, detail: string, active: boolean, choose: () => void, remove?: () => void) => (
+    <li key={key} className="relative">
+      <button aria-current={active} className={cn('flex min-h-[52px] w-full items-center gap-2.5 rounded-lg px-2 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', remove && 'pe-10', active ? 'chosen' : 'hover:bg-foreground/4')} onClick={choose}>
         <Icon className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')} aria-hidden />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="digits truncate text-[13px] font-medium" title={name}>
@@ -125,6 +125,11 @@ export function Clients({ own: { simulators, setSimulators, ports, setPorts, lin
           </span>
         </span>
       </button>
+      {remove && (
+        <Button size="icon-sm" variant="ghost" className="absolute end-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-destructive" aria-label={t('{0} 삭제', 'Delete {0}', [name])} title={t('{0} 삭제', 'Delete {0}', [name])} onClick={remove}>
+          <Trash2Icon />
+        </Button>
+      )}
     </li>
   );
   const detailOf = (owner: string) => (serial ? (ports[id!] ?? '') : broadcast ? t('토픽 구독', 'Subscribes to topics') : requests(ownedBy(owner)));
@@ -153,7 +158,7 @@ export function Clients({ own: { simulators, setSimulators, ports, setPorts, lin
           </div>
           <ul className="min-h-0 flex-1 space-y-0.5 overflow-auto p-2">
             {talks && row(APP, t('명령 보내기', 'Send commands'), SendIcon, linked(APP), detailOf(APP), chatting, () => setPicked(APP))}
-            {here.map(({ key, number }) => row(key, nameOf(number), RefreshCwIcon, linked(key), detailOf(key), key === picked, () => setPicked(key)))}
+            {here.map(({ key, number }) => row(key, nameOf(number), RefreshCwIcon, linked(key), detailOf(key), key === picked, () => setPicked(key), () => setSimulators((list) => list.filter((other) => other.key !== key))))}
             {others.map((client) => row(client.peer, client.peer, MonitorSmartphoneIcon, client.connected, [requests([client]), client.last && time(client.last)].filter(Boolean).join(' · '), client === current, () => setPicked(client.peer)))}
           </ul>
           {(talks || others.length > 0) && <p className="flex min-h-[60px] shrink-0 items-center border-t px-4 py-2.5 text-xs leading-[18px] text-muted-foreground">{hint}</p>}
@@ -180,8 +185,8 @@ export function Clients({ own: { simulators, setSimulators, ports, setPorts, lin
           {chats.filter((device) => portOf(device) !== undefined).map((device) => (
             <Chat key={device} device={device} port={portOf(device)!} note={noteOf(device)} shown={shown && chatting && device === id} onAllow={onAllow} onLink={portOf(device) ? () => {} : link(APP, sharedOf(device))} />
           ))}
-          {simulators.filter(({ device }) => portOf(device) !== undefined).map(({ key, device, number }) => (
-            <Simulator key={key} device={device} port={portOf(device)!} name={nameOf(number)} shown={shown && key === simulator?.key} onLink={portOf(device) ? () => {} : link(key, sharedOf(device))} onRemove={() => setSimulators((list) => list.filter((other) => other.key !== key))} />
+          {simulators.filter(({ device }) => portOf(device) !== undefined).map(({ key, device }) => (
+            <Simulator key={key} device={device} port={portOf(device)!} shown={shown && key === simulator?.key} onLink={portOf(device) ? () => {} : link(key, sharedOf(device))} />
           ))}
         </div>
       </section>

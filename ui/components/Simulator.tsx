@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { PlayIcon, SquareIcon, Trash2Icon } from 'lucide-react';
+import { PlayIcon, SquareIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { reasonOf } from '@/components/Chat';
 import { Select } from '@/components/common';
@@ -20,7 +20,7 @@ interface Read {
 }
 
 /** 수집기처럼 서버에 접속해 맵의 모든 항목을 정한 간격마다 읽는 클라이언트. 쓰지는 않는다. */
-export function Simulator({ device, port, name, shown, onLink, onRemove }: { device: string; /** 이쪽에서 쓸 직렬 포트. TCP 면 null */ port: string | null; name: string; shown: boolean; /** 접속할 때마다 이쪽 주소를 알린다 */ onLink: (from: string) => void; onRemove: () => void }) {
+export function Simulator({ device, port, shown, onLink }: { device: string; /** 이쪽에서 쓸 직렬 포트. TCP 면 null */ port: string | null; shown: boolean; /** 접속할 때마다 이쪽 주소를 알린다 */ onLink: (from: string) => void }) {
   const { t, language } = usePreferences();
   const [running, setRunning] = useState(true);
   const [every, setEvery] = useState<Every>('1000');
@@ -99,10 +99,6 @@ export function Simulator({ device, port, name, shown, onLink, onRemove }: { dev
         </Button>
         <Select className="w-36 [&_select]:h-8" aria-label={t('읽는 간격', 'Read interval')} value={every} onChange={setEvery} options={EVERY.map((value) => ({ value, label: t('{0}초마다', 'Every {0} s', [Number(value) / 1000]) }))} />
         <span className="digits text-xs text-muted-foreground">{t('{0}번 읽음', 'Rounds read: {0}', [rounds])}</span>
-        <Button size="sm" variant="ghost" className="ms-auto -me-2.5 text-muted-foreground hover:text-destructive" aria-label={t('{0} 삭제', 'Delete {0}', [name])} onClick={onRemove}>
-          <Trash2Icon />
-          {t('삭제', 'Delete')}
-        </Button>
       </div>
       {problem && (
         <p role="status" className="shrink-0 border-b px-4 py-2 text-[13px] text-destructive">

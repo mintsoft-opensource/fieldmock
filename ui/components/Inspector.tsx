@@ -5,12 +5,16 @@ import { LockIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CommitInput, Field, Select } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { formatAddress, parseAddress } from '@/lib/address';
 import { call } from '@/lib/api';
-import { fixedValue, isBitArea, isNumeric, uniqueName } from '@/lib/edit';
+import { fixedValue, isBitArea, isMultiWord, isNumeric, uniqueName } from '@/lib/edit';
 import type { Translate } from '@/lib/i18n';
 import { usePreferences } from '@/lib/preferences';
-import { type BitField, type Device, type Point, type PointView, type Source, SOURCES, type SourceKind } from '@/lib/types';
+import { AREAS, type BaseMap, type BitField, type Device, ORDERS, ORDERS16, type Order, type Point, type PointView, type Source, SOURCES, type SourceKind, TYPES } from '@/lib/types';
 
+export function areaName(area: Point['area'], t: Translate): string {
+  return { holding: 'Holding', input: 'Input', coil: t('코일', 'Coil'), discrete: t('접점 입력', 'Discrete') }[area];
+}
 
 const sourceName = (kind: SourceKind, t: Translate) =>
   ({
@@ -35,28 +39,38 @@ function newSource(kind: SourceKind, old: Source | undefined, point: Point): Sou
   return kind === 'walk' || kind === 'counter' ? { ...range, step: old?.step ?? 1 } : { ...range, periodSec: old?.periodSec ?? 60 };
 }
 
+/** 항목 하나의 모든 설정. 고치면 바로 맵에 반영된다 */
 export function Inspector({
   point,
+  map,
+  problem,
   editable,
   memory,
   view,
   device,
   onChange,
+  onReject,
   fail,
 }: {
   point: Point;
+  map: Pick<BaseMap, 'notation' | 'order' | 'order16'>;
+  problem: boolean;
   editable: boolean;
   /** 바이트 위치가 뜻을 가지는 주소 체계인지 */
   memory: boolean;
   view: PointView | undefined;
   device: Device | undefined;
   onChange: (fields: Partial<Point>) => void;
+  /** 이유를 알리고 false 를 돌려주어 입력이 칸에 남게 한다 */
+  onReject: (reason: string) => false;
   fail: (error: unknown) => void;
 }) {
   const { t } = usePreferences();
   const { source } = point;
   // Modbus 가 아닌 항목에는 영역이 없다
   const area = point.at === undefined ? point.area : null;
+  const wide = isMultiWord(point.type);
+  const ordered = memory && !['bool', 'int8', 'uint8'].includes(point.type);
   const kinds = point.type === 'string' ? (['fixed'] as const) : SOURCES;
   const number = (label: string, value: number | undefined, commit: (value: number) => void) => (
     <Field label={label}>
@@ -74,10 +88,55 @@ export function Inspector({
 
   return (
     <section className="flex flex-col gap-4" aria-label={point.name}>
-      {view && device && <LiveValue key={device.config.id} device={device.config.id} view={view} unit={point.unit} large fail={fail} />}
+      {view && device && <LiveValue key={`${device.config.id}:${point.name}`} device={device.config.id} view={view} unit={point.unit} large fail={fail} />}
       <div className="grid grid-cols-2 gap-x-2.5 gap-y-3">
-        <Field label={t('설명', 'Description')} className="col-span-2">
-          <CommitInput className="boxed" disabled={!editable} value={point.description ?? ''} onCommit={(description) => onChange({ description })} />
+        <Field label={t('이름', 'Name')} className="col-span-2">
+          <CommitInput data-field="name" className="boxed" disabled={!editable} value={point.name} onCommit={(name) => onChange({ name: name.trim() })} />
+        </Field>
+        <Field label={t('주소', 'Address')} className={cn(!area && 'col-span-2')}>
+          <CommitInput
+            className="boxed digits"
+            aria-invalid={problem}
+            disabled={!editable}
+            value={area ? formatAddress(area, point.address, map.notation) : (point.at ?? '')}
+            onCommit={(text) => {
+              if (!area) return onChange({ at: text.trim() });
+              const parsed = parseAddress(text, map.notation);
+              if (!parsed) return onReject(`cannot read address "${text}"`);
+              onChange(parsed);
+            }}
+          />
+        </Field>
+        {area && (
+          <Field label={t('영역', 'Area')}>
+            <Select disabled={!editable} value={area} options={AREAS.map((area) => ({ value: area, label: areaName(area, t) }))} onChange={(area) => onChange({ area })} />
+          </Field>
+        )}
+        <Field label={t('타입', 'Type')}>
+          <Select disabled={!editable || isBitArea(point)} value={point.type} options={TYPES} onChange={(type) => onChange({ type })} />
+        </Field>
+        {ordered && (
+          <Field label={t('순서', 'Order')}>
+            <Select disabled={!editable} value={point.order ?? ''} options={[{ value: '' as const, label: `(${wide ? map.order : (map.order16 ?? 'AB')})` }, ...(wide ? ORDERS : ORDERS16).map((order: Order) => ({ value: order, label: order }))]} onChange={(order) => onChange({ order: order || undefined })} />
+          </Field>
+        )}
+        {isNumeric(point.type) && (
+          <Field label={t('배율', 'Scale')}>
+            <CommitInput
+              className="boxed digits"
+              disabled={!editable}
+              value={String(point.scale ?? 1)}
+              onCommit={(text) => {
+                const scale = Number(text);
+                if (!text.trim() || !Number.isFinite(scale) || scale === 0) return onReject(`cannot read scale "${text}"`);
+                onChange({ scale });
+              }}
+            />
+          </Field>
+        )}
+        {isNumeric(point.type) && number(t('오프셋', 'Offset'), point.offset, (offset) => onChange({ offset }))}
+        <Field label={t('단위', 'Unit')}>
+          <CommitInput className="boxed" disabled={!editable} value={point.unit ?? ''} onCommit={(unit) => onChange({ unit: unit.trim() })} />
         </Field>
         {!isBitArea(point) || area === 'coil' ? (
           <Field label={t('클라이언트 쓰기', 'Client writes')}>
@@ -92,7 +151,6 @@ export function Inspector({
             />
           </Field>
         ) : null}
-        {isNumeric(point.type) && number(t('오프셋', 'Offset'), point.offset, (offset) => onChange({ offset }))}
         {point.type === 'string' && number(t('바이트 길이', 'Bytes'), point.length, (length) => Number.isInteger(length) && length > 0 && length <= 250 && onChange({ length }))}
         {memory && (point.type === 'int8' || point.type === 'uint8') && (
           <Field label={t('바이트 위치', 'Byte')}>
@@ -107,6 +165,9 @@ export function Inspector({
             />
           </Field>
         )}
+        <Field label={t('설명', 'Description')} className="col-span-2">
+          <CommitInput className="boxed" disabled={!editable} value={point.description ?? ''} onCommit={(description) => onChange({ description })} />
+        </Field>
         <Field label={t('값 생성', 'Generated value')} className="col-span-2">
           <Select
             disabled={!editable}

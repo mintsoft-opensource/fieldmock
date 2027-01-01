@@ -1,10 +1,10 @@
 'use client';
 
 import { cn } from 'cn';
-import { ArrowDownNarrowWideIcon, ChevronDownIcon, ChevronUpIcon, ClipboardPasteIcon, CopyIcon, CopyPlusIcon, Grid3x3Icon, ListIcon, PanelRightIcon, PlusIcon, Redo2Icon, SaveIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react';
+import { ArrowDownNarrowWideIcon, ChevronDownIcon, ChevronUpIcon, ClipboardPasteIcon, CopyIcon, CopyPlusIcon, Grid3x3Icon, ListIcon, PanelRightIcon, PlusIcon, Redo2Icon, SaveIcon, SlidersHorizontalIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommitInput, Empty, Note, Select } from '@/components/common';
-import { Inspector, sourceText } from '@/components/Inspector';
+import { areaName, Inspector, sourceText } from '@/components/Inspector';
 import { Sheet } from '@/components/Sheet';
 import { Button } from '@/components/ui/button';
 import { RightClick } from '@/components/ui/context-menu';
@@ -84,6 +84,17 @@ export function Editor(props: {
   const openDrawer = (open: boolean) => {
     setDrawer(open);
     localStorage.setItem('details', open ? 'on' : 'off');
+  };
+  // 메뉴가 닫히며 초점을 되돌릴 때 서랍의 이름 칸으로 보낸다
+  const naming = useRef(false);
+  const editPoint = () => {
+    naming.current = true;
+    openDrawer(true);
+  };
+  const nameField = () => {
+    const field = naming.current ? frame.current?.querySelector<HTMLInputElement>('[data-field=name]') : null;
+    naming.current = false;
+    return field;
   };
   const [source, setSource] = useState<string | null>(null);
   const [pasted, setPasted] = useState<string | null>(null);
@@ -205,7 +216,7 @@ export function Editor(props: {
   }, []);
   /** 읽지 못한 입력이 남아 있으면 저장하지 않고 그 칸으로 간다 */
   const save = () => {
-    const cell = grid.current?.querySelector<HTMLInputElement>('[data-rejected]');
+    const cell = frame.current?.querySelector<HTMLInputElement>('[data-rejected]');
     if (cell) cell.focus();
     else props.onSave(false);
   };
@@ -482,14 +493,14 @@ export function Editor(props: {
         }}
       >
       {asSheet ? (
-        <Sheet map={map} found={found} saved={draft?.saved} selected={vacant ? null : row} editable={editable} live={live} views={views} onDuplicate={props.onDuplicate} onDetails={() => openDrawer(true)} onSelect={(index) => { setVacant(index === null); if (index !== null) setRow(index); }} onChange={update} say={say} fail={props.fail} />
+        <Sheet map={map} found={found} saved={draft?.saved} selected={vacant ? null : row} editable={editable} live={live} views={views} onDuplicate={props.onDuplicate} onEdit={editPoint} focusAfterMenu={nameField} onSelect={(index) => { setVacant(index === null); if (index !== null) setRow(index); }} onChange={update} say={say} fail={props.fail} />
       ) : (
       <div className="panel flex min-h-0 min-w-0 flex-1 flex-col">
       <RightClick
         ref={grid}
-        finalFocus={frame}
+        finalFocus={() => nameField() ?? frame.current}
         entries={[
-          { label: t('상세 보기', 'Details'), icon: <PanelRightIcon />, disabled: !point, run: () => openDrawer(true) },
+          { label: editable ? t('항목 수정', 'Edit point') : t('상세 보기', 'Details'), icon: <SlidersHorizontalIcon />, disabled: !point, run: editPoint },
           null,
           { label: t('복사', 'Copy'), icon: <CopyIcon />, disabled: !point, run: () => void copyText(copied(point!)) },
           { label: t('붙여넣기', 'Paste'), icon: <ClipboardPasteIcon />, keys: shortcut('V'), disabled: !editable, run: () => void pasteText().then((text) => (text === null ? props.fail(t('클립보드를 읽을 수 없습니다. {0} 로 붙여넣으세요', 'The clipboard cannot be read here. Press {0} to paste', [shortcut('V')])) : pasteRows(text))) },
@@ -547,16 +558,16 @@ export function Editor(props: {
       </div>
       )}
       {drawer && (
-        <aside className={cn('absolute inset-y-0 z-20 flex w-[332px] max-w-full flex-col overflow-hidden rounded-2xl border bg-popover shadow-float motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-6', /* 시트는 언제나 왼쪽부터 읽는다 */ asSheet ? 'right-0' : 'end-0 motion-safe:rtl:slide-in-from-left-6')} aria-label={t('상세', 'Details')}>
+        <aside className={cn('absolute inset-y-0 z-20 flex w-[332px] max-w-full flex-col overflow-hidden rounded-2xl border bg-popover shadow-float motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-6', /* 시트는 언제나 왼쪽부터 읽는다 */ asSheet ? 'right-0' : 'end-0 motion-safe:rtl:slide-in-from-left-6')} aria-label={editable ? t('항목 수정', 'Edit point') : t('상세', 'Details')}>
           <div className="flex h-11 shrink-0 items-center border-b ps-4 pe-1.5">
-            <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={point?.name}>{point?.name ?? t('상세', 'Details')}</h3>
+            <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold" >{editable ? t('항목 수정', 'Edit point') : t('상세', 'Details')}</h3>
             <Button variant="ghost" size="icon-sm" aria-label={t('상세 닫기', 'Hide details')} title={`${t('상세 닫기', 'Hide details')}  Esc`} onClick={() => openDrawer(false)}>
               <XIcon />
             </Button>
           </div>
           <div className="min-h-0 overflow-auto px-4 pt-4 pb-5">
             {point ? (
-              <Inspector key={`${row}:${point.name}`} point={point} editable={editable} memory={memory} view={live ? views[point.name] : undefined} device={live} onChange={(fields) => setPoint(row, fields)} fail={props.fail} />
+              <Inspector key={`${draft?.opened}:${row}:${map.points.length}`} point={point} map={settings} problem={badRows.has(row)} editable={editable} memory={memory} view={live ? views[point.name] : undefined} device={live} onChange={(fields) => setPoint(row, fields)} onReject={reject} fail={props.fail} />
             ) : (
               <p className="text-[13px] text-muted-foreground">{t('항목을 고르면 설정이 보입니다.', 'Choose a point to see its settings.')}</p>
             )}
@@ -684,10 +695,6 @@ function Pick({ label, value, options, onChange, disabled, muted, mono }: { labe
 
 export function notationName(notation: Notation, t: Translate): string {
   return { modicon: t('40001 형식', '40001 style'), zero: t('0부터 시작', 'From 0'), one: t('1부터 시작', 'From 1'), hex: t('16진수 (0부터)', 'Hex (from 0)') }[notation];
-}
-
-export function areaName(area: Point['area'], t: Translate): string {
-  return { holding: 'Holding', input: 'Input', coil: t('코일', 'Coil'), discrete: t('접점 입력', 'Discrete') }[area];
 }
 
 function opText(op: { op: string; [field: string]: unknown }): string {

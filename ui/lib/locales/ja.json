@@ -694,7 +694,6 @@
  "Edit value": "値を編集",
  "Enter a value": "値を入力",
  "Edit point": "ポイントを編集",
- "Apply": "適用",
  "The device has another type at this address": "デバイスのこのアドレスにある値は型が異なります",
  "Write-only": "書き込み専用",
  "This device is read-only": "このサーバーは読み取り専用です",

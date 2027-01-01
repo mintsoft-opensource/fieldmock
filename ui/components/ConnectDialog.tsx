@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { useState } from 'react';
 import { CopyButton, Field, FormDialog, Note, Select, Snippet } from '@/components/common';
-import { areaName } from '@/components/Editor';
+import { areaName } from '@/components/Inspector';
 import { Button } from '@/components/ui/button';
 import { formatAddress } from '@/lib/address';
 import { countOf, orderOf, READ_FUNCTION } from '@/lib/connect';
