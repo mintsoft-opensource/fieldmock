@@ -170,6 +170,9 @@ impl Wire {
 /// OPC UA 채널을 새로 고치지 않고 쓸 시간. 서버가 줄일 수 있다
 const CHANNEL_LIFE: Duration = Duration::from_secs(3600);
 
+/// 윈도우는 닫힌 포트에 2초쯤 거듭 접속해 본 뒤에야 거절을 알린다. 그 전에 그만두면 꺼진 서버가 답이 없는 서버로 보인다
+const REFUSAL: Duration = Duration::from_millis(if cfg!(windows) { 1500 } else { 0 });
+
 /// 주기 전송의 다음 프레임을 기다리는 가장 긴 시간
 const LONGEST_FLOW: Duration = Duration::from_secs(10);
 pub(crate) const NOT_TAKEN: &str = "the device did not take the value";
@@ -491,9 +494,17 @@ impl Client {
     pub async fn connect(&mut self) -> Result<(), Failure> {
         let line = self.line.clone();
         let mut stream = line.stream.lock().await;
-        timeout(self.patience(), self.link(&mut stream))
+        timeout(self.patience() + self.refusal(&stream), self.link(&mut stream))
             .await
             .unwrap_or(Err(Failure::Timeout))
+    }
+
+    /// 새로 접속할 때 거절을 알기까지 더 기다릴 시간
+    fn refusal(&self, line: &Option<Box<dyn Stream>>) -> Duration {
+        match self.target {
+            Target::Tcp(_) if line.is_none() => REFUSAL,
+            _ => Duration::ZERO,
+        }
     }
 
     /// 기기가 접속해 오기를 기다리는 시간은 따로 센다
@@ -1003,7 +1014,7 @@ impl Client {
         if line.reader.swap(self.id, Ordering::Relaxed) != self.id {
             self.feed.cut();
         }
-        let mut wait = self.patience();
+        let mut wait = self.patience() + self.refusal(&stream);
         if let Some((every, size)) = self.flow() {
             if self.feed.is_stale(every, size) {
                 *stream = None;
