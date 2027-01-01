@@ -20,6 +20,7 @@ from pathlib import Path
 
 APP, SHOTS = str(Path(sys.argv[1]).resolve()), Path(sys.argv[2])
 DRIVER = "http://127.0.0.1:4444"
+DEBUGGER = "127.0.0.1:9222"
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 
 
@@ -66,6 +67,8 @@ def humidity():
 class Page:
     def __init__(self):
         wanted = {"browserName": "wry", "tauri:options": {"application": APP}}
+        if os.name == "nt":
+            wanted = {"browserName": "webview2", "ms:edgeOptions": {"debuggerAddress": DEBUGGER}}
         self.session = "/session/" + request("POST", "/session", {"capabilities": {"alwaysMatch": wanted}})["sessionId"]
 
     def run(self, script, *args):
@@ -100,10 +103,17 @@ class Page:
 
 
 def drive():
-    driver = subprocess.Popen(["tauri-driver", *sys.argv[3:]])
-    page = None
+    page = app = None
+    if os.name == "nt":
+        # 드라이버가 띄우게 하면 웹뷰의 디버그 포트를 찾지 못해, 먼저 띄우고 그 포트에 붙는다
+        app = subprocess.Popen([APP], env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9222"})
+        driver = subprocess.Popen(["msedgedriver.exe", "--port=4444"])
+    else:
+        driver = subprocess.Popen(["tauri-driver"])
     try:
-        until(lambda: request("GET", "/status") is not None, "tauri-driver")
+        if app:
+            until(lambda: urllib.request.urlopen(f"http://{DEBUGGER}/json/version", timeout=3).read(), "the webview", 60)
+        until(lambda: request("GET", "/status") is not None, "the driver")
         page = Page()
         page.run("window.failures=[];addEventListener('error',e=>failures.push(String(e.message)));addEventListener('unhandledrejection',e=>failures.push(String(e.reason)))")
         until(lambda: "Start with the example" in page.text() or "예시로 시작" in page.text(), "the first screen")
@@ -130,11 +140,18 @@ def drive():
         if page:
             page.shot("failed")
             print(page.text()[:3000], flush=True)
+        elif app:
+            print("app ended with", app.poll(), flush=True)
+            subprocess.run(["tasklist"])
+            grab = "Add-Type -A System.Windows.Forms,System.Drawing;$b=[Windows.Forms.SystemInformation]::VirtualScreen;$i=New-Object Drawing.Bitmap $b.Width,$b.Height;[Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size);$i.Save('%s')"
+            subprocess.run(["powershell", "-Command", grab % (SHOTS / "desktop.png").resolve()])
         raise
     finally:
         if page:
             request("DELETE", page.session)
         driver.terminate()
+        if app:
+            app.terminate()
 
 
 def look():

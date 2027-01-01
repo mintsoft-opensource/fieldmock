@@ -103,7 +103,7 @@ export function Note({ tone = 'warning', children, action }: { tone?: 'warning' 
   return (
     <div className={cn('flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-xl border px-3.5 py-2.5 text-[13px] leading-5', color)}>
       <Icon className="size-3.5 shrink-0 self-start mt-[3px]" aria-hidden />
-      <div className="min-w-0 flex-1 basis-40 break-words">{children}</div>
+      <div className={cn('min-w-0 flex-1 text-start break-words', !!action && 'basis-40')}>{children}</div>
       {action}
     </div>
   );

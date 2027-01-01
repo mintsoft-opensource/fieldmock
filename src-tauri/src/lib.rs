@@ -164,7 +164,12 @@ async fn choose_files(handle: AppHandle) -> Result<Vec<PathBuf>, String> {
 /// 문서 폴더에 예시 작업 폴더를 만들어 열고 기기를 실행한다. 이미 있으면 그대로 연다.
 #[tauri::command]
 async fn open_sample(handle: AppHandle, app: State<'_, App>) -> Result<PathBuf, String> {
-    let folder = handle.path().document_dir().map_err(|error| error.to_string())?.join("FieldMock");
+    // 리눅스는 XDG 설정이 없으면 문서 폴더를 모른다
+    let paths = handle.path();
+    let documents = paths
+        .document_dir()
+        .or_else(|_| paths.home_dir().map(|home| home.join("Documents")));
+    let folder = documents.map_err(|error| error.to_string())?.join("FieldMock");
     let new = !folder.join("maps").exists();
     if new {
         sample::create(&folder)?;
