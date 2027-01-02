@@ -7,6 +7,7 @@ use super::modbus::rtu::framing::{Framer, Item, Step, log_junk};
 use super::transport::{Stream, serve_stream};
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, endpoint_of};
 use crate::bank::{Bank, Fault, Slot};
+use crate::fault::{Act, Kind, Later, Want};
 use crate::workspace::DeviceConfig;
 
 pub mod bcd;
@@ -45,6 +46,7 @@ impl Protocol for Dlt645 {
                 &["00010000", "02010100", "04001234:3"],
             )
             .note("Read data (11) with FF blocks, read follow-up (12), write data (14, any password), read address (13), broadcast time (08, sets 04000101 and 04000102). Values are integers sent as BCD before scaling, so give a voltage point scale 0.1. Maximum demand always reports the time 2001-01-01 01:01. No DL/T 645-1997, freezing, clearing or security authentication")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -101,19 +103,27 @@ fn identifier(at: &str) -> Result<(u32, Option<usize>), String> {
 
 async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::io::Result<()> {
     let mut framer = Framer::new(&ctx, parse);
-    while let Some(item) = framer.next(&mut stream).await? {
+    let mut later = Later::default();
+    loop {
+        let item = tokio::select! {
+            item = framer.next(&mut stream) => item?,
+            reply = later.due() => {
+                stream.write_all(&reply).await?;
+                continue;
+            }
+        };
+        let Some(item) = item else { return Ok(()) };
         match item {
             // FE 는 프레임 앞에 붙는 깨움 바이트다
             Item::Junk(junk) if junk.iter().all(|byte| *byte == 0xfe) => {}
             Item::Junk(junk) => log_junk(&ctx, &peer, &junk),
             Item::Frame(frame) => {
-                if let Some(reply) = answer(&ctx, &peer, &frame) {
-                    stream.write_all(&reply).await?;
+                if let Some((reply, act)) = answer(&ctx, &peer, &frame) {
+                    later.send(act, &mut stream, reply).await?;
                 }
             }
         }
     }
-    Ok(())
 }
 
 fn parse(bytes: &[u8]) -> Step {
@@ -144,7 +154,7 @@ fn seal(address: &[u8], control: u8, data: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
+fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<(Vec<u8>, Act)> {
     let wanted = frame.get(1..7)?;
     let control = *frame.get(8)?;
     if control & 0x80 != 0 {
@@ -172,8 +182,13 @@ fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
         ctx.log(record);
         return None;
     }
-    let answered = ctx.with(
+    let answered = ctx.ask(
         |device| matches(device, wanted),
+        match control {
+            0x11 | 0x12 => Some(Want::Read),
+            0x14 => Some(Want::Write),
+            _ => None,
+        },
         |device, bank| {
             let own = bcd::address(device, 6).unwrap_or_default();
             let (reply, error) = match handle(bank, &own, control, &data) {
@@ -184,18 +199,19 @@ fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
             (device.id.clone(), [vec![0xfe; preamble], reply].concat(), error)
         },
     );
-    let Some((device, reply, error)) = answered else {
+    let Some(((device, reply, error), act)) = answered else {
         record.problem = Some("unknownUnit");
         ctx.log(record);
         return None;
     };
     ctx.log(Record {
+        act,
         device: Some(device),
         response: Some(&reply),
         exception: error,
         ..record
     });
-    Some(reply)
+    Some((reply, act))
 }
 
 /// `AA` 는 어떤 값과도 맞는 자리다.

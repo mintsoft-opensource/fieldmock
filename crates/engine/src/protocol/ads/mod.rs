@@ -3,10 +3,11 @@
 use std::net::SocketAddr;
 
 use fieldmock_core::Point;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 use crate::bank::Slot;
+use crate::fault::Kind;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
@@ -36,6 +37,7 @@ impl Protocol for Ads {
                 &["MAIN.temperature", "GVL.counter", "0x4020:0x10"],
             )
             .note("Read device info and state, read, write, symbol handles, symbol information and list, sum commands. A string point of length n is a STRING(n). No notifications, no write control, no data type upload")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -128,22 +130,26 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
             malformed(&request);
             return Ok(());
         }
-        let answer = ctx.only(|device, bank| {
-            let port = device.number("amsPort").unwrap_or(851.0) as u16;
-            let refused = if net_id(device).is_ok_and(|id| ams[..6] != id) {
-                Some(("unknown target Net ID", TARGET_MACHINE_NOT_FOUND))
-            } else if le16(ams, 6) != Some(port) {
-                Some(("unknown target port", TARGET_PORT_NOT_FOUND))
-            } else {
-                None
-            };
-            let answer = match refused {
-                Some((reason, error)) => session::refuse(command, reason, error),
-                None => session.handle(bank, command, data),
-            };
-            (device.id.clone(), answer)
-        });
-        let Some((device, answer)) = answer else { return Ok(()) };
+        let answer = ctx.ask(
+            |_| true,
+            session::want(command, data),
+            |device, bank| {
+                let port = device.number("amsPort").unwrap_or(851.0) as u16;
+                let refused = if net_id(device).is_ok_and(|id| ams[..6] != id) {
+                    Some(("unknown target Net ID", TARGET_MACHINE_NOT_FOUND))
+                } else if le16(ams, 6) != Some(port) {
+                    Some(("unknown target port", TARGET_PORT_NOT_FOUND))
+                } else {
+                    None
+                };
+                let answer = match refused {
+                    Some((reason, error)) => session::refuse(command, reason, error),
+                    None => session.handle(bank, command, data),
+                };
+                (device.id.clone(), answer)
+            },
+        );
+        let Some(((device, answer), act)) = answer else { return Ok(()) };
         let reply = respond(ams, answer.header_error, &answer.data);
         ctx.log(Record {
             peer: peer.to_string(),
@@ -156,9 +162,10 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
             },
             // 오류 코드는 16비트라 여기에는 아래 바이트만 들어간다. 전체는 summary 에 있다
             exception: (answer.error != 0).then_some(answer.error as u8),
+            act,
             ..Record::default()
         });
-        stream.write_all(&reply).await?;
+        act.send(&mut stream, &reply).await?;
     }
 }
 

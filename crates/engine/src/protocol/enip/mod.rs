@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use fieldmock_core::Point;
 use rand::Rng;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 use super::{Context, Endpoint, Meta, Protocol, Record, Running, Starting, Support, transport};
 use crate::bank::{Bank, Slot};
+use crate::fault::{Act, Kind};
 
 mod cip;
 pub(crate) mod client;
@@ -50,6 +51,7 @@ impl Protocol for Enip {
                 &["Line1_Speed", "Program:Main.Counter", "Recipe[3]"],
             )
             .note("Session, ListIdentity, unconnected and connected messaging (Forward Open), Read Tag, Write Tag (also fragmented), Read Modify Write, Multiple Service Packet and tag list upload for atomic types. Any slot or route reaches this device. No PCCC (SLC, MicroLogix), no I/O connections, no structures, strings or BOOL arrays")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -112,8 +114,9 @@ impl Server {
         });
     }
 
-    fn log(&self, peer: SocketAddr, request: &[u8], response: &[u8], summary: String, status: u8) {
+    fn log(&self, peer: SocketAddr, request: &[u8], response: &[u8], summary: String, status: u8, act: Act) {
         self.ctx.log(Record {
+            act,
             peer: peer.to_string(),
             device: self.ctx.only(|device, _| device.id.clone()),
             request,
@@ -207,7 +210,7 @@ async fn discover(address: SocketAddr, server: Server) {
                 match answer {
                     Some(((body, summary), header)) => {
                         let reply = header.reply(header.session, 0, &body);
-                        server.log(peer, request, &reply, summary.into(), 0);
+                        server.log(peer, request, &reply, summary.into(), 0, Act::Pass);
                         let _ = socket.send_to(&reply, peer).await;
                     }
                     None => server.malformed(peer, request),
@@ -238,6 +241,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, server: Server) -> std::
                 header.reply(header.session, status, &[]),
                 format!("Command {:04X}", header.command),
                 0,
+                Act::Pass,
             ))
         };
         let answer = match header.command {
@@ -253,26 +257,25 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, server: Server) -> std::
                     [_, _, _, _] => (header.reply(0, BAD_VERSION, &[1, 0, 0, 0]), "RegisterSession"),
                     _ => (header.reply(0, BAD_LENGTH, &[]), "RegisterSession"),
                 };
-                Some((reply, summary.to_string(), 0))
+                Some((reply, summary.to_string(), 0, Act::Pass))
             }
             SEND_RR_DATA | SEND_UNIT_DATA if session == 0 || header.session != session => refuse(BAD_SESSION),
             SEND_RR_DATA => match unconnected(&server, body, &mut open) {
-                Some(answer) => Some((header.reply(session, 0, &answer.bytes), answer.summary, answer.status)),
+                Some((answer, act)) => Some((header.reply(session, 0, &answer.bytes), answer.summary, answer.status, act)),
                 None => refuse(INCORRECT_DATA),
             },
             // 접속된 데이터에는 캡슐화 오류를 돌려주지 않는다
-            SEND_UNIT_DATA => {
-                connected(&server, body, &open).map(|answer| (header.reply(session, 0, &answer.bytes), answer.summary, answer.status))
-            }
+            SEND_UNIT_DATA => connected(&server, body, &open)
+                .map(|(answer, act)| (header.reply(session, 0, &answer.bytes), answer.summary, answer.status, act)),
             command => match list(command, address) {
-                Some((body, summary)) => Some((header.reply(header.session, 0, &body), summary.into(), 0)),
+                Some((body, summary)) => Some((header.reply(header.session, 0, &body), summary.into(), 0, Act::Pass)),
                 None => refuse(UNSUPPORTED),
             },
         };
         match answer {
-            Some((reply, summary, status)) => {
-                server.log(peer, &frame, &reply, summary, status);
-                stream.write_all(&reply).await?;
+            Some((reply, summary, status, act)) => {
+                server.log(peer, &frame, &reply, summary, status, act);
+                act.send(&mut stream, &reply).await?;
             }
             None => server.malformed(peer, &frame),
         }
@@ -305,29 +308,37 @@ fn packet(address: (u16, &[u8]), data: (u16, &[u8])) -> Vec<u8> {
     out
 }
 
-fn unconnected(server: &Server, body: &[u8], open: &mut Connections) -> Option<Answer> {
+fn unconnected(server: &Server, body: &[u8], open: &mut Connections) -> Option<(Answer, Act)> {
     let [(0x0000, []), (0x00B2, request)] = items(body)? else {
         return None;
     };
-    let mut answer = server.ctx.only(|_, bank| {
-        let index = server.index(bank);
-        cip::handle(bank, &index, request, cip::UNCONNECTED_ROOM, Some(open))
-    })?;
+    let (mut answer, act) = server.ctx.ask(
+        |_| true,
+        cip::want(request),
+        |_, bank| {
+            let index = server.index(bank);
+            cip::handle(bank, &index, request, cip::UNCONNECTED_ROOM, Some(open))
+        },
+    )?;
     answer.bytes = packet((0x0000, &[]), (0x00B2, &answer.bytes));
-    Some(answer)
+    Some((answer, act))
 }
 
-fn connected(server: &Server, body: &[u8], open: &Connections) -> Option<Answer> {
+fn connected(server: &Server, body: &[u8], open: &Connections) -> Option<(Answer, Act)> {
     let [(0x00A1, id), (0x00B1, data)] = items(body)? else {
         return None;
     };
     let connection = open.get(u32::from_le_bytes(id.try_into().ok()?))?;
     let (sequence, request) = data.split_first_chunk::<2>()?;
-    let mut answer = server.ctx.only(|_, bank| {
-        let index = server.index(bank);
-        cip::handle(bank, &index, request, connection.room, None)
-    })?;
+    let (mut answer, act) = server.ctx.ask(
+        |_| true,
+        cip::want(request),
+        |_, bank| {
+            let index = server.index(bank);
+            cip::handle(bank, &index, request, connection.room, None)
+        },
+    )?;
     let data = [&sequence[..], &answer.bytes].concat();
     answer.bytes = packet((0x00A1, &connection.to_client.to_le_bytes()), (0x00B1, &data));
-    Some(answer)
+    Some((answer, act))
 }

@@ -6,6 +6,7 @@ use fieldmock_core::{Access, Point};
 
 use super::tags::{self, Reader, Tag};
 use crate::bank::{Bank, Fault};
+use crate::fault::Want;
 use crate::protocol::iec104::{physical, raw, widen};
 
 /// 분할이 없으므로 BACnet/IP 의 가장 큰 APDU 까지만 주고받는다.
@@ -181,6 +182,18 @@ pub struct Answer {
 }
 
 /// 받은 APDU 하나. 응답이 아닌 것과 다른 기기 앞으로 온 것에는 답하지 않는다.
+/// 속성을 읽거나 쓰는 확인 요청인지
+pub fn want(apdu: &[u8]) -> Option<Want> {
+    match apdu {
+        [first, _, _, service, ..] if first >> 4 == 0 => match *service {
+            READ_PROPERTY | READ_PROPERTY_MULTIPLE => Some(Want::Read),
+            WRITE_PROPERTY => Some(Want::Write),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn handle(station: &mut Station, apdu: &[u8]) -> Answer {
     match apdu {
         [first, ..] if first >> 4 == 1 => match apdu.get(1..).and_then(|rest| rest.split_first()) {

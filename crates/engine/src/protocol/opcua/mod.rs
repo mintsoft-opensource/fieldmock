@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 
 use super::{Context, Endpoint, Meta, Protocol, Starting, Support, transport};
 use crate::bank::{Bank, Slot};
+use crate::fault::Kind;
 use nodes::{Manager, Nodes, Space};
 
 pub(crate) mod client;
@@ -35,6 +36,7 @@ impl Protocol for OpcUa {
             .tcp(4840, 4840)
             .address("ns=<1-99>;s=<text> or ns=<1-99>;i=<number>", &["ns=2;s=Line1.Temperature", "ns=2;i=1001"])
             .note("Browse, read, write and subscriptions over opc.tcp with security policy None and anonymous users. Values keep the type of the point, before scale and offset. No signing or encryption, no arrays, no methods, no history")
+            .faults(&Kind::ALL)
             .ready()
     }
 

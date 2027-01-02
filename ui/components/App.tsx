@@ -382,11 +382,11 @@ export function App() {
               <Empty title={snapshot?.maps.length === 0 ? t('첫 맵을 만들어 보세요', 'Create your first map') : ''}>
                 {snapshot?.maps.length === 0 && (
                   <>
-                    <p>{t('맵에는 기기가 가진 주소와 값을 적습니다. 직접 만들거나 규격서의 표를 CSV 로 가져올 수 있습니다.', 'A map lists the addresses and values of a device. Write one yourself or import the table of a datasheet as CSV.')}</p>
+                    <p>{t('맵에는 기기가 가진 주소와 값을 적습니다. 직접 만들거나 규격서의 표를 엑셀이나 CSV 로 가져올 수 있습니다.', 'A map lists the addresses and values of a device. Write one yourself or import the table of a datasheet from Excel or CSV.')}</p>
                     <div className="flex gap-2">
                       <Button onClick={() => setDialog('new')}>{t('새 맵', 'New map')}</Button>
                       <Button variant="outline" onClick={() => setDialog('import')}>
-                        {t('CSV 가져오기', 'Import CSV')}
+                        {t('파일에서 가져오기', 'Import from a file')}
                       </Button>
                     </div>
                   </>

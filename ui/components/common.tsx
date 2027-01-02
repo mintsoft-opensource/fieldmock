@@ -137,7 +137,9 @@ export const StateDot = ({ on }: { on: boolean }) => <span className={cn('size-2
 export function DeviceState({ device }: { device: Device }) {
   const { t } = usePreferences();
   const [Icon, text, color] = device.running
-    ? device.frozen
+    ? device.fault
+      ? ([TriangleAlertIcon, t('실행 중 · 장애 재현', 'Running · simulating a fault'), 'text-warning'] as const)
+      : device.frozen
       ? ([PauseIcon, t('실행 중 · 값 멈춤', 'Running · values frozen'), 'text-warning'] as const)
       : ([null, t('실행 중', 'Running'), 'text-success'] as const)
     : device.note
@@ -152,15 +154,15 @@ export function DeviceState({ device }: { device: Device }) {
 }
 
 /** 이름을 왼쪽에, 입력과 설명을 오른쪽에 둔다. 긴 설명이 다른 칸을 밀지 않는다. */
-export function FormRow({ label, hint, error, children }: { label: string; hint?: string; error?: string | null; children: React.ReactNode }) {
+export function FormRow({ as: Row = 'label', label, hint, error, children }: { /** 안에 버튼이 있으면 div. 이름을 눌러 첫 버튼이 눌리지 않게 한다 */ as?: 'label' | 'div'; label: string; hint?: string; error?: string | null; children: React.ReactNode }) {
   return (
-    <label className="grid grid-cols-[minmax(0,168px)_minmax(0,1.9fr)] gap-x-4 text-[13px]">
+    <Row className="grid grid-cols-[minmax(0,168px)_minmax(0,1.9fr)] gap-x-4 text-[13px]">
       <span className="pt-1.5 text-muted-foreground">{label}</span>
       <span className="flex min-w-0 flex-col gap-1">
         {children}
         {error ? <span className="text-xs leading-4 text-destructive">{error}</span> : hint && <span className="text-xs leading-4 text-muted-foreground">{hint}</span>}
       </span>
-    </label>
+    </Row>
   );
 }
 

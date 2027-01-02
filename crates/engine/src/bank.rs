@@ -124,6 +124,8 @@ pub struct Bank {
     pub holds: usize,
     /// 맵이 바뀔 때마다 오른다. 주소 색인을 만들어 둔 프로토콜이 다시 만들 때를 안다.
     pub revision: u64,
+    /// 재현하는 장애. 기기를 멈추면 저장소와 함께 사라진다
+    pub fault: Option<crate::fault::Fault>,
     slots: Vec<Slot>,
     index: HashMap<String, usize>,
     cells: HashMap<(u16, u32), u16>,
@@ -172,6 +174,7 @@ impl Bank {
             frozen,
             holds: 0,
             revision: 0,
+            fault: None,
             slots,
             cells: HashMap::new(),
             writable: HashSet::new(),
@@ -201,6 +204,7 @@ impl Bank {
         next.holds = self.holds;
         next.started = self.started;
         next.revision = self.revision + 1;
+        next.fault = self.fault.clone();
         let mut reset = Vec::new();
         for point in next.map.points.clone() {
             let Some(old) = self.map.point(&point.name) else { continue };
@@ -219,6 +223,19 @@ impl Bank {
         }
         *self = next;
         reset
+    }
+
+    /// 항목이 하나도 없는 같은 기기. 거절할 요청을 여기에 대면 프로토콜이 없는 주소의 오류로 답한다
+    pub fn blank(&self) -> Self {
+        let map = Map {
+            points: Vec::new(),
+            unmapped: Unmapped::Error,
+            ..self.map.clone()
+        };
+        Bank {
+            revision: u64::MAX,
+            ..Bank::with_slots(map, Vec::new(), true)
+        }
     }
 
     pub fn tick(&mut self) {

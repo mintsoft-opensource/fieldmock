@@ -6,6 +6,7 @@ use fieldmock_core::Point;
 use prost::Message as _;
 
 use crate::bank::{Bank, Fault, Slot};
+use crate::fault::Kind::Silent;
 use crate::protocol::mqtt::client::{self as mqtt, App};
 use crate::protocol::mqtt::codec::{Connect, Message};
 use crate::protocol::mqtt::{login, payload};
@@ -39,6 +40,7 @@ impl Protocol for Sparkplug {
             )
             .address("metric name", &["Line1/Temperature", "Motor/Speed"])
             .note("NBIRTH, DBIRTH, NDATA, DDATA, NDEATH as will, NCMD and DCMD writes, rebirth, seq and bdSeq. Every period sends every metric. No templates, data sets, aliases or primary host STATE")
+            .faults(&[Silent])
             .ready()
     }
 

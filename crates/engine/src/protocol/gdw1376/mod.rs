@@ -13,6 +13,7 @@ use super::dlt698::stream::{Piece, Splitter};
 use super::transport::{self, Stream};
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, endpoint_of};
 use crate::bank::{Bank, Slot};
+use crate::fault::{Act, Kind, Want};
 use crate::workspace::DeviceConfig;
 
 pub mod client;
@@ -46,6 +47,7 @@ impl Protocol for Gdw1376 {
                 &["0C.F25.P1.0", "0C.F129.P1.0", "0C.F33.P2.5"],
             )
             .note("Login and heartbeat (AFN 02), confirm and deny (00), class 1 real-time data (0C) for F2, F25, F33, F34 and F129-F136. Read only: no parameter set, control, class 2 history or relay. Not checked against an independent client")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -130,8 +132,8 @@ async fn serve(stream: &mut dyn Stream, peer: &str, ctx: &Context, mut link: Opt
                 None
             }
         };
-        if let Some(reply) = reply {
-            stream.write_all(&reply).await?;
+        if let Some((reply, act)) = reply {
+            act.send(stream, &reply).await?;
         }
     }
 }
@@ -185,7 +187,7 @@ fn is_confirmed(frame: &Frame) -> bool {
     }
 }
 
-fn answer(bytes: &[u8], peer: &str, ctx: &Context, link: Option<&mut Link>) -> Option<Vec<u8>> {
+fn answer(bytes: &[u8], peer: &str, ctx: &Context, link: Option<&mut Link>) -> Option<(Vec<u8>, Act)> {
     let Some(frame) = Frame::parse(bytes) else {
         ctx.log(malformed(peer, bytes));
         return None;
@@ -193,14 +195,17 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, link: Option<&mut Link>) -> O
     if !frame.is_down() {
         return None;
     }
-    let done = ctx.with(
+    let done = ctx.ask(
         |device| address(device).is_ok_and(|address| frame.is_for(address)),
+        (frame.is_request() && frame.afn == 0x0c).then_some(Want::Read),
         |device, bank| {
             let tariffs = device.number("tariffs").unwrap_or(4.0).clamp(1.0, 12.0) as u8;
             let reply = frame.is_request().then(|| handle(bank, &frame, tariffs, clock::now(device)));
             (device.id.clone(), reply)
         },
     );
+    let act = done.as_ref().map(|(_, act)| *act).unwrap_or_default();
+    let done = done.map(|(done, _)| done);
     let mut summary = format!("AFN {:02X}", frame.afn);
     if let Some(mark) = frame.data.first_chunk::<4>() {
         for (pn, kind) in units(*mark).into_iter().take(8) {
@@ -238,8 +243,9 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, link: Option<&mut Link>) -> O
         response: reply.as_deref(),
         summary,
         exception: denied,
+        act,
     });
-    reply
+    reply.map(|reply| (reply, act))
 }
 
 /// 요청 하나의 답. 줄 수 없는 것은 전부 부인(AFN 00 F2)으로 답한다.

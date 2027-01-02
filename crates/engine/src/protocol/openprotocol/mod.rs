@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::bank::{Bank, Fault, Slot};
+use crate::fault::{Act, Kind as Trouble, Want};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
@@ -27,6 +28,9 @@ const IDLE: Duration = Duration::from_secs(15);
 /// TCP 에서는 다시 보내지 않고 이만큼 기다린 뒤 접속을 끊는다 (3.3.5)
 const ACK: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
+
+/// 장애를 낼 때의 오류 번호. 20 은 다른 것에 막혀 할 수 없다는 뜻이다
+const DEVICE_FAULT: u8 = 20;
 
 const TIGHTENING_ID: &str = "0061.23";
 const PARAMETER_SET: &str = "0061.06";
@@ -81,6 +85,7 @@ impl Protocol for OpenProtocol {
                 &["0061.15", "0061.19", "0061.09"],
             )
             .note("Communication start and stop (0001-0005; 0002 up to revision 3), keep alive (9999), last tightening result subscription and data (0060-0063, revision 1), parameter set selection (0018, written to 0061.06), time (0080-0082, UTC). No job, tool or alarm messages. The messages follow specification 2.16.0; checked by hand with node-open-protocol 1.1.1")
+            .faults(&Trouble::ALL)
             .ready()
     }
 
@@ -396,8 +401,9 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, tool: Arc<
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 2048];
     let mut active = Instant::now();
-    let log = |request: &[u8], response: Option<&[u8]>, summary: String, problem| {
+    let log = |request: &[u8], response: Option<&[u8]>, summary: String, problem, act: Act| {
         ctx.log(Record {
+            act,
             // 통신 시작, 체결 결과와 그 확인, 접속 유지, 끊었다는 기록이다
             unasked: request
                 .get(4..8)
@@ -423,21 +429,23 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, tool: Arc<
             }
             result = results.recv(), if waiting.is_none() => {
                 // 구독하기 전의 체결과 너무 밀린 체결은 버린다
-                if let (Ok(data), Some(acknowledged)) = (result, session.subscribed) {
+                if let (Ok(data), Some(acknowledged)) = (result, session.subscribed)
+                    && !ctx.holds_back().mutes()
+                {
                     let bytes = result_message(&data);
                     stream.write_all(&bytes).await?;
                     active = Instant::now();
                     session.unacknowledged = acknowledged.then_some(active);
-                    log(&bytes, None, describe(&bytes), None);
+                    log(&bytes, None, describe(&bytes), None, Act::Pass);
                 }
                 continue;
             }
             _ = sleep_until(waiting.unwrap_or(active) + ACK), if waiting.is_some() => {
-                log(&[], None, "closed: the tightening result was not acknowledged for 10 s".into(), None);
+                log(&[], None, "closed: the tightening result was not acknowledged for 10 s".into(), None, Act::Pass);
                 return Ok(());
             }
             _ = sleep_until(active + IDLE) => {
-                log(&[], None, "closed: no message for 15 s".into(), None);
+                log(&[], None, "closed: no message for 15 s".into(), None, Act::Pass);
                 return Ok(());
             }
         }
@@ -448,6 +456,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, tool: Arc<
                     None,
                     "the message does not start with a length of 0020 to 9999".into(),
                     Some("malformed"),
+                    Act::Pass,
                 );
                 return Ok(());
             };
@@ -462,16 +471,31 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, tool: Arc<
                 } else {
                     "no NUL after the length the header gives"
                 };
-                log(&whole, None, reason.into(), Some("malformed"));
+                log(&whole, None, reason.into(), Some("malformed"), Act::Pass);
                 return Ok(());
             };
             active = Instant::now();
+            let want = match request.mid {
+                18 => Some(Want::Write),
+                60 | 63 if session.communicating => Some(Want::Read),
+                _ => None,
+            };
+            let act = ctx.act(|_| true, want);
+            if act.rejects() {
+                let reply = refused(request.mid, DEVICE_FAULT);
+                log(&whole, Some(&reply), describe(bytes), None, act);
+                act.send(&mut stream, &reply).await?;
+                // 늦게 답하는 동안은 조용한 시간이 아니다
+                active = Instant::now();
+                continue;
+            }
             let reply = ctx
                 .only(|device, bank| session.handle(&request, bytes, bank, &device.name, &tool.clock))
                 .flatten();
-            log(&whole, reply.as_deref(), describe(bytes), None);
+            log(&whole, reply.as_deref(), describe(bytes), None, act);
             if let Some(reply) = reply {
-                stream.write_all(&reply).await?;
+                act.send(&mut stream, &reply).await?;
+                active = Instant::now();
             }
         }
     }

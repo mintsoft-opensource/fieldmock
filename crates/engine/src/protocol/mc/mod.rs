@@ -1,13 +1,15 @@
 //! Mitsubishi MC 프로토콜. 프레임(3E, 바이너리·ASCII)은 여기서, 명령은 `command` 에서, 디바이스 번호는 `device` 에서 다룬다.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use fieldmock_core::Point;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, transport};
 use crate::bank::Slot;
+use crate::fault::{Act, Kind, Mailer};
 
 pub(crate) mod client;
 mod command;
@@ -30,6 +32,7 @@ impl Protocol for Mc {
             )
             .order("CDAB")
             .note("Batch read and write in word and bit units (0401, 1401), random read and write (0403, 1402), CPU model (0101). No 1E or 4E frames. Strings need the BA order to match the PLC")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -46,15 +49,16 @@ impl Protocol for Mc {
             match ctx.endpoint().clone() {
                 Endpoint::Tcp(address) => transport::listen(address, move |stream, peer| serve(stream, peer, ctx.clone())).await,
                 Endpoint::Udp(address) => {
-                    let socket = transport::bind_udp(address).await?;
+                    let socket = Arc::new(transport::bind_udp(address).await?);
                     Ok(Running::new(tokio::spawn(async move {
+                        let mut mailer = Mailer::new(&socket);
                         let mut buffer = vec![0u8; MAX_BODY + 64];
                         loop {
                             let Ok((size, peer)) = socket.recv_from(&mut buffer).await else {
                                 continue;
                             };
-                            if let Some(reply) = answer(&ctx, peer, buffer.get(..size).unwrap_or_default()) {
-                                let _ = socket.send_to(&reply, peer).await;
+                            if let Some((reply, act)) = answer(&ctx, peer, buffer.get(..size).unwrap_or_default()) {
+                                mailer.send(act, reply, peer).await;
                             }
                         }
                     })))
@@ -99,7 +103,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
         frame.resize(start + size, 0);
         stream.read_exact(&mut frame[start..]).await?;
         match answer(&ctx, peer, &frame) {
-            Some(reply) => stream.write_all(&reply).await?,
+            Some((reply, act)) => act.send(&mut stream, &reply).await?,
             None => return Ok(()),
         }
     }
@@ -114,31 +118,37 @@ fn malformed(ctx: &Context, peer: SocketAddr, request: &[u8]) {
     });
 }
 
-fn answer(ctx: &Context, peer: SocketAddr, request: &[u8]) -> Option<Vec<u8>> {
-    let done = ctx.only(|device, bank| {
-        let ascii = device.text("frame") == Some("3e-ascii");
-        let (header, body) = request.split_at_checked(header_size(ascii))?;
-        if body_size(header, ascii)? != body.len() {
-            return None;
-        }
-        let outcome = command::handle(bank, body, ascii);
-        // 접근 경로(네트워크, PC, I/O, 국번)는 받은 그대로 돌려준다
-        let route = header.get(if ascii { 4..14 } else { 2..7 })?;
-        let mut payload = command::Writer::new(ascii);
-        payload.number(u32::from(outcome.end_code), 2);
-        if outcome.end_code == 0 {
-            payload.bytes.extend(&outcome.data);
-        } else {
-            payload.bytes.extend(route);
-            payload.bytes.extend(body.get(if ascii { 4..12 } else { 2..6 })?);
-        }
-        let mut reply = command::Writer::new(ascii);
-        reply.bytes.extend(if ascii { &b"D000"[..] } else { &[0xD0, 0x00] });
-        reply.bytes.extend(route);
-        reply.number(payload.bytes.len() as u32, 2);
-        reply.bytes.extend(payload.bytes);
-        Some((device.id.clone(), reply.bytes, outcome))
-    })?;
+fn answer(ctx: &Context, peer: SocketAddr, request: &[u8]) -> Option<(Vec<u8>, Act)> {
+    let want = command::want(request.get(header_size(is_ascii(ctx))..).unwrap_or_default(), is_ascii(ctx));
+    let done = ctx.ask(
+        |_| true,
+        want,
+        |device, bank| {
+            let ascii = device.text("frame") == Some("3e-ascii");
+            let (header, body) = request.split_at_checked(header_size(ascii))?;
+            if body_size(header, ascii)? != body.len() {
+                return None;
+            }
+            let outcome = command::handle(bank, body, ascii);
+            // 접근 경로(네트워크, PC, I/O, 국번)는 받은 그대로 돌려준다
+            let route = header.get(if ascii { 4..14 } else { 2..7 })?;
+            let mut payload = command::Writer::new(ascii);
+            payload.number(u32::from(outcome.end_code), 2);
+            if outcome.end_code == 0 {
+                payload.bytes.extend(&outcome.data);
+            } else {
+                payload.bytes.extend(route);
+                payload.bytes.extend(body.get(if ascii { 4..12 } else { 2..6 })?);
+            }
+            let mut reply = command::Writer::new(ascii);
+            reply.bytes.extend(if ascii { &b"D000"[..] } else { &[0xD0, 0x00] });
+            reply.bytes.extend(route);
+            reply.number(payload.bytes.len() as u32, 2);
+            reply.bytes.extend(payload.bytes);
+            Some((device.id.clone(), reply.bytes, outcome))
+        },
+    );
+    let (done, act) = done?;
     let Some((device, reply, outcome)) = done else {
         malformed(ctx, peer, request);
         return None;
@@ -155,7 +165,8 @@ fn answer(ctx: &Context, peer: SocketAddr, request: &[u8]) -> Option<Vec<u8>> {
             outcome.summary
         },
         exception: failed.then_some(outcome.end_code as u8),
+        act,
         ..Record::default()
     });
-    Some(reply)
+    Some((reply, act))
 }

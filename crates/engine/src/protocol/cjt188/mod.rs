@@ -1,15 +1,16 @@
 //! CJ/T 188-2004 수도·열·가스 계량기. 프레임은 `68 T A0..A6 C L DATA CS 16` 이고 DATA 는 `DI0 DI1 SER ...` 이다.
 
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncWriteExt;
 
 use fieldmock_core::{DataType, Point};
-use tokio::io::AsyncWriteExt;
 
 use super::dlt645::bcd;
 use super::modbus::rtu::framing::{Framer, Item, Step, log_junk};
 use super::transport::{Stream, serve_stream};
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, endpoint_of};
 use crate::bank::{Bank, Slot};
+use crate::fault::{Act, Kind, Later, Want};
 use crate::workspace::DeviceConfig;
 
 pub(crate) mod client;
@@ -70,6 +71,7 @@ impl Protocol for Cjt188 {
                 &["901F.0", "901F.1", "901F.3"],
             )
             .note("Read data (01) of 901F, read address (03) and write data (04) of the clock A015 and the total flow A016. Values are integers sent as BCD before scaling: scale 0.01 for flow, heat, power and temperature, 0.0001 for flow rate; time is YYYYMMDDhhmmss. Fields missing from the map read as 0 and a missing time as the UTC clock. No valve control and no 2018 edition. Not checked against an independent client; the layout of error replies is not confirmed either")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -130,19 +132,27 @@ fn layout(kind: u8) -> &'static [Shape] {
 
 async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::io::Result<()> {
     let mut framer = Framer::new(&ctx, parse);
-    while let Some(item) = framer.next(&mut stream).await? {
+    let mut later = Later::default();
+    loop {
+        let item = tokio::select! {
+            item = framer.next(&mut stream) => item?,
+            reply = later.due() => {
+                stream.write_all(&reply).await?;
+                continue;
+            }
+        };
+        let Some(item) = item else { return Ok(()) };
         match item {
             // FE 는 프레임 앞에 붙는 깨움 바이트다
             Item::Junk(junk) if junk.iter().all(|byte| *byte == 0xfe) => {}
             Item::Junk(junk) => log_junk(&ctx, &peer, &junk),
             Item::Frame(frame) => {
-                if let Some(reply) = answer(&ctx, &peer, &frame) {
-                    stream.write_all(&reply).await?;
+                if let Some((reply, act)) = answer(&ctx, &peer, &frame) {
+                    later.send(act, &mut stream, reply).await?;
                 }
             }
         }
     }
-    Ok(())
 }
 
 fn parse(bytes: &[u8]) -> Step {
@@ -172,7 +182,7 @@ fn seal(kind: u8, address: &[u8], control: u8, data: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
+fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<(Vec<u8>, Act)> {
     let wanted = frame.get(1..9)?;
     let control = *frame.get(9)?;
     let data = frame.get(11..frame.len().saturating_sub(2))?;
@@ -186,8 +196,13 @@ fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
         summary: summary(control, data),
         ..Record::default()
     };
-    let answered = ctx.with(
+    let answered = ctx.ask(
         |device| matches(device, wanted),
+        match control {
+            0x01 => Some(Want::Read),
+            0x04 => Some(Want::Write),
+            _ => None,
+        },
         |device, bank| {
             let (kind, own) = (kind(device), bcd::address(device, 7).unwrap_or_default());
             let (reply, refused) = match handle(bank, kind, control, data) {
@@ -205,18 +220,19 @@ fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
             (device.id.clone(), reply, refused)
         },
     );
-    let Some((device, reply, refused)) = answered else {
+    let Some(((device, reply, refused), act)) = answered else {
         record.problem = Some("unknownUnit");
         ctx.log(record);
         return None;
     };
     ctx.log(Record {
+        act,
         device: Some(device),
         response: Some(&reply),
         exception: refused,
         ..record
     });
-    Some(reply)
+    Some((reply, act))
 }
 
 /// 종류와 주소. `AA` 는 어떤 값과도 맞는 자리다.

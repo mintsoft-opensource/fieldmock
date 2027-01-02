@@ -326,6 +326,21 @@ pub fn tools() -> Vec<Json> {
             false,
         ),
         tool(
+            "set_fault",
+            "Make a running device misbehave to test how its client copes: answer late, never answer, answer with an error, or drop the connection. Leave out fault to end it. It is not saved and ends when the device stops. Returns the kinds this device can do",
+            json!({"type": "object", "properties": {
+                "device": {"type": "string"},
+                "fault": {"type": ["object", "null"], "properties": {
+                    "kind": {"type": "string", "enum": ["delay", "silent", "refuse", "close"]},
+                    "seconds": {"type": "number", "minimum": 0.1, "maximum": 60, "description": "For delay. Default 3"},
+                    "code": {"type": "integer", "minimum": 1, "maximum": 11, "description": "Modbus exception code for refuse. Default 4"},
+                    "percent": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Share of requests it hits. Default 100"},
+                    "scope": {"type": "string", "enum": ["both", "read", "write"]}
+                }, "required": ["kind"]}
+            }, "required": ["device"]}),
+            false,
+        ),
+        tool(
             "get_frames",
             "Recent requests and replies in hex, including requests that got no reply and why",
             json!({"type": "object", "properties": {"device": {"type": "string"}, "after": {"type": "integer"}, "limit": {"type": "integer"}}}),

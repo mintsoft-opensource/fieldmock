@@ -2,9 +2,15 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Access, Area, DataType, Notation, Order, Point, address};
+use crate::{Access, Area, ByteSlot, DataType, Notation, Order, Point, Unmapped, address, sheet};
 
-pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_BYTES: usize = 20 * 1024 * 1024;
+pub const MAX_ROWS: usize = 200_000;
+/// 열 이름이 있는 줄을 찾아보는 줄 수
+const TITLES: usize = 30;
+
+/// 표의 한 줄. 앞은 파일에서의 줄 번호(1부터)다
+pub type Row = (u64, Vec<String>);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +25,24 @@ pub struct Options {
     /// Modbus 가 아닌 주소 체계로 읽는다. 주소 열을 글자 그대로 쓰고 표기와 영역은 보지 않는다.
     #[serde(default)]
     pub family: Option<String>,
+    /// 엑셀의 시트. 비우면 항목이 가장 많은 시트를 고른다
+    #[serde(default)]
+    pub sheet: Option<String>,
+    /// 열 이름이 있는 줄의 번호(1부터). 비우면 찾는다
+    #[serde(default)]
+    pub header: Option<u64>,
+}
+
+/// 내보낸 파일에 함께 적힌 맵의 설정
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub name: String,
+    pub family: String,
+    pub notation: Notation,
+    pub unmapped: Unmapped,
+    pub order: Order,
+    pub order16: Order,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -36,9 +60,18 @@ pub struct Preview {
     pub columns: BTreeMap<String, usize>,
     pub points: Vec<Point>,
     pub skipped: Vec<Skipped>,
+    /// 열 이름이 있는 줄
+    pub header: u64,
+    /// 고를 수 있는 시트. CSV 면 비어 있다
+    pub sheets: Vec<String>,
+    pub sheet: Option<String>,
+    pub settings: Option<Settings>,
 }
 
-const FIELDS: [(&str, &[&str]); 10] = [
+/// FieldMock 이 내보낸 표의 열. 네 열이 모두 있을 때만 읽는다. 규격서의 같은 이름 열은 다른 뜻이다(비트 수, 값의 범위)
+const OWN: [&str; 4] = ["length", "byte", "bits", "value"];
+
+const FIELDS: [(&str, &[&str]); 14] = [
     (
         "address",
         &[
@@ -129,6 +162,10 @@ const FIELDS: [(&str, &[&str]); 10] = [
             "내용",
         ],
     ),
+    ("length", &["length (bytes)", "길이(바이트)"]),
+    ("byte", &["byte position", "바이트 위치"]),
+    ("bits", &["bits", "비트"]),
+    ("value", &["value", "값"]),
 ];
 
 pub fn decode_text(bytes: &[u8]) -> String {
@@ -139,79 +176,153 @@ pub fn decode_text(bytes: &[u8]) -> String {
     }
 }
 
+/// CSV 를 읽는다. 구분 문자는 열 이름이 가장 잘 맞는 것으로 정한다
 pub fn preview(bytes: &[u8], options: &Options) -> Result<Preview, String> {
     if bytes.len() > MAX_BYTES {
-        return Err("the file is larger than 5 MB".into());
+        return Err("the file is larger than 20 MB".into());
     }
     let text = decode_text(bytes);
     let first = text.lines().find(|line| !line.trim().is_empty()).ok_or("the file is empty")?;
     let delimiter = b",\t;"
         .iter()
         .copied()
-        .max_by_key(|mark| (first.bytes().filter(|byte| byte == mark).count(), *mark == b','))
+        .max_by_key(|mark| {
+            let (rows, _) = records(&text, *mark, TITLES);
+            let score = best_header(&rows).map_or(0, |(_, score)| score);
+            (score, first.bytes().filter(|byte| byte == mark).count(), *mark == b',')
+        })
         .unwrap_or(b',');
+    let (rows, broken) = records(&text, delimiter, usize::MAX);
+    let mut out = read(rows, options)?;
+    out.skipped.extend(broken);
+    out.skipped.sort_by_key(|row| row.line);
+    Ok(out)
+}
+
+fn records(text: &str, delimiter: u8, most: usize) -> (Vec<Row>, Vec<Skipped>) {
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
+        .has_headers(false)
         .flexible(true)
         .trim(csv::Trim::All)
         .from_reader(text.as_bytes());
-    let headers: Vec<String> = reader
-        .headers()
-        .map_err(|error| error.to_string())?
-        .iter()
-        .map(String::from)
-        .collect();
-    let columns = options.columns.clone().unwrap_or_else(|| guess_columns(&headers));
+    let (mut rows, mut broken) = (Vec::new(), Vec::new());
+    for record in reader.records().take(most) {
+        match record {
+            Ok(record) => {
+                // 리더가 알려 주는 자리는 앞의 빈 줄부터라 그만큼 더한다
+                let line = record.position().map_or(0, |place| {
+                    let rest = text.as_bytes().get(place.byte() as usize..).unwrap_or_default();
+                    let blank = rest.iter().take_while(|byte| matches!(byte, b'\r' | b'\n'));
+                    place.line() + blank.filter(|byte| **byte == b'\n').count() as u64
+                });
+                rows.push((line, record.iter().map(|text| sheet::unguard(text).to_string()).collect()));
+            }
+            Err(error) => broken.push(Skipped {
+                line: error.position().map_or(0, csv::Position::line),
+                reason: error.to_string(),
+            }),
+        }
+    }
+    (rows, broken)
+}
+
+/// 표를 읽는다. CSV 와 엑셀이 함께 쓴다
+pub fn read(mut rows: Vec<Row>, options: &Options) -> Result<Preview, String> {
+    rows.retain(|(_, cells)| cells.iter().any(|cell| !cell.is_empty()));
+    if rows.is_empty() {
+        return Err("the file is empty".into());
+    }
+    if rows.len() > MAX_ROWS {
+        return Err("the table has more than 200000 rows".into());
+    }
+    let at = match options.header {
+        Some(line) => rows
+            .iter()
+            .position(|(number, _)| *number == line)
+            .ok_or_else(|| format!("row {line} is empty"))?,
+        None => best_header(&rows).map_or(0, |(at, _)| at),
+    };
+    let (header, headers) = rows[at].clone();
+    let columns = options.columns.clone().unwrap_or_else(|| guess_columns(&headers).0);
     let mut out = Preview {
         headers,
         sample: vec![],
         columns,
         points: vec![],
         skipped: vec![],
+        header,
+        sheets: vec![],
+        sheet: None,
+        settings: None,
     };
-    for record in reader.records() {
-        let record = match record {
-            Ok(record) => record,
-            Err(error) => {
-                out.skipped.push(Skipped {
-                    line: error.position().map_or(0, csv::Position::line),
-                    reason: error.to_string(),
-                });
-                continue;
-            }
-        };
-        if record.iter().all(str::is_empty) {
+    let tagged = options.family.as_deref().is_some_and(|family| family != crate::MODBUS);
+    for (line, cells) in &rows[at + 1..] {
+        // 쪽마다 열 이름을 되풀이하는 표가 있다
+        if *cells == out.headers {
             continue;
         }
         if out.sample.len() < 5 {
-            out.sample.push(record.iter().map(String::from).collect());
+            out.sample.push(cells.clone());
         }
-        let tagged = options.family.as_deref().is_some_and(|family| family != crate::MODBUS);
         if !tagged && options.notation.is_none() {
             continue;
         }
-        let cell = |field: &str| out.columns.get(field).and_then(|column| record.get(*column)).unwrap_or("");
-        let row = match options.notation {
+        let cell = |field: &str| {
+            out.columns
+                .get(field)
+                .and_then(|column| cells.get(*column))
+                .map_or("", String::as_str)
+        };
+        let has = |field: &str| out.columns.contains_key(field);
+        let place = match options.notation {
             Some(notation) if !tagged => read_place(&cell, notation, options.area),
             _ => read_tag(&cell),
         };
-        match row.and_then(|point| read_row(&cell, point)) {
+        match place.and_then(|point| read_row(&cell, &has, point)) {
             Ok(point) => out.points.push(point),
-            Err(reason) => out.skipped.push(Skipped {
-                line: record.position().map_or(0, csv::Position::line),
-                reason,
-            }),
+            Err(reason) => out.skipped.push(Skipped { line: *line, reason }),
         }
     }
     Ok(out)
 }
 
-fn guess_columns(headers: &[String]) -> BTreeMap<String, usize> {
+/// 주소가 적힌 줄의 수. 시트를 고르는 데 쓴다
+pub fn weigh(rows: &[Row]) -> usize {
+    let Some((at, _)) = best_header(rows) else { return 0 };
+    let (columns, _) = guess_columns(&rows[at].1);
+    let Some(address) = columns.get("address") else { return 0 };
+    let filled = |cells: &[String]| {
+        cells
+            .get(*address)
+            .is_some_and(|cell| cell.contains(|c: char| c.is_ascii_digit()) || cell.contains('.'))
+    };
+    rows[at + 1..].iter().filter(|(_, cells)| filled(cells)).count().max(1)
+}
+
+/// 아는 열 이름이 가장 많은 줄과 그 점수. 아무것도 맞지 않으면 없다
+fn best_header(rows: &[Row]) -> Option<(usize, usize)> {
+    let scores: Vec<usize> = rows.iter().take(TITLES).map(|(_, cells)| guess_columns(cells).1).collect();
+    let best = *scores.iter().max().filter(|best| **best > 0)?;
+    let mut at = scores.iter().position(|score| *score == best)?;
+    // 두 줄로 된 열 이름이면 아랫줄이다
+    while scores.get(at + 1) == Some(&best) {
+        at += 1;
+    }
+    Some((at, best))
+}
+
+fn guess_columns(headers: &[String]) -> (BTreeMap<String, usize>, usize) {
     let plain = |text: &str| text.trim().to_lowercase().replace(['_', '-'], " ");
     let mut columns: BTreeMap<String, usize> = BTreeMap::new();
+    let mut score = 0;
+    let own = FIELDS
+        .iter()
+        .filter(|(field, _)| OWN.contains(field))
+        .all(|(_, names)| headers.iter().any(|header| names.contains(&plain(header).as_str())));
     for exact in [true, false] {
         for (field, names) in FIELDS {
-            if columns.contains_key(field) {
+            if columns.contains_key(field) || OWN.contains(&field) && !(exact && own) {
                 continue;
             }
             let hit = headers.iter().enumerate().find(|(index, header)| {
@@ -227,10 +338,11 @@ fn guess_columns(headers: &[String]) -> BTreeMap<String, usize> {
             });
             if let Some((index, _)) = hit {
                 columns.insert(field.into(), index);
+                score += if exact { 3 } else { 1 };
             }
         }
     }
-    columns
+    (columns, score)
 }
 
 fn read_place<'a>(cell: &impl Fn(&str) -> &'a str, notation: Notation, fallback: Option<Area>) -> Result<Point, String> {
@@ -252,7 +364,7 @@ fn read_tag<'a>(cell: &impl Fn(&str) -> &'a str) -> Result<Point, String> {
 }
 
 /// 자리가 정해진 항목에 나머지 열을 채운다.
-fn read_row<'a>(cell: &impl Fn(&str) -> &'a str, mut point: Point) -> Result<Point, String> {
+fn read_row<'a>(cell: &impl Fn(&str) -> &'a str, has: &impl Fn(&str) -> bool, mut point: Point) -> Result<Point, String> {
     if !cell("type").is_empty() {
         let (data_type, length) = read_type(cell("type")).ok_or_else(|| format!("unknown type \"{}\"", cell("type")))?;
         if !point.at.is_empty() || !point.area.is_bit() {
@@ -260,6 +372,18 @@ fn read_row<'a>(cell: &impl Fn(&str) -> &'a str, mut point: Point) -> Result<Poi
         }
         point.length = length;
     }
+    if has("length") {
+        let length = cell("length").parse().ok();
+        // 길이 열을 비운 문자열은 타입에 적힌 길이를 따른다
+        if length.is_some() || !cell("type").contains(|c: char| c.is_ascii_digit()) {
+            point.length = length;
+        }
+    }
+    point.byte = match cell("byte").to_lowercase().as_str() {
+        "high" => Some(ByteSlot::High),
+        "low" => Some(ByteSlot::Low),
+        _ => None,
+    };
     if !cell("name").is_empty() {
         point.name = cell("name").to_string();
     }
@@ -270,7 +394,10 @@ fn read_row<'a>(cell: &impl Fn(&str) -> &'a str, mut point: Point) -> Result<Poi
             text => text.parse().map_err(|_| format!("cannot read offset \"{text}\""))?,
         };
     }
-    point.unit = cell("unit").trim_matches('-').to_string();
+    point.unit = Some(cell("unit"))
+        .filter(|unit| has("value") || !unit.chars().all(|c| c == '-'))
+        .unwrap_or("")
+        .to_string();
     point.description = cell("description").to_string();
     point.access = match cell("access").to_lowercase().replace([' ', '/'], "").as_str() {
         "r" | "ro" | "read" | "readonly" | "읽기" | "읽기전용" => Access::R,
@@ -286,6 +413,8 @@ fn read_row<'a>(cell: &impl Fn(&str) -> &'a str, mut point: Point) -> Result<Poi
         _ => None,
     }
     .filter(|order| point.data_type != DataType::Bool && order.is_multi() == point.data_type.is_multi_word());
+    point.bits = sheet::read_bits(cell("bits")).unwrap_or_default();
+    point.source = sheet::read_source(cell("value"), point.data_type);
     Ok(point)
 }
 
@@ -375,6 +504,8 @@ mod tests {
             columns: None,
             area: None,
             family: None,
+            sheet: None,
+            header: None,
         }
     }
 
@@ -402,6 +533,19 @@ mod tests {
         assert_eq!(out.points[0].description, "line, L1");
     }
 
+    /// 규격서의 비트 수나 값의 범위를 비트 필드와 고정값으로 읽지 않는다
+    #[test]
+    fn a_datasheet_with_bits_and_value_columns_is_read_without_them() {
+        let text = "Address,Name,Type,Bits,Value\n40001,status,UINT16,16 bits,300\n40002,mode,UINT16,8,0-5\n";
+        let out = preview(text.as_bytes(), &options(Notation::Modicon)).unwrap();
+        assert!(!out.columns.contains_key("bits") && !out.columns.contains_key("value"));
+        assert!(
+            out.points.iter().all(|point| point.bits.is_empty() && point.source.is_none()),
+            "{:?}",
+            out.points
+        );
+    }
+
     #[test]
     fn reads_korean_cp949_and_reports_bad_rows() {
         let text = "주소;항목명;데이터 타입;배율;단위\n0;전압;uint16;0.1;V\n1;전류;무엇;1;A\nabc;역률;int16;1;\n";
@@ -420,6 +564,8 @@ mod tests {
             columns: None,
             area: None,
             family: Some("s7".into()),
+            sheet: None,
+            header: None,
         };
         let out = preview(text.as_bytes(), &options).unwrap();
         let seen: Vec<_> = out
@@ -438,6 +584,33 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_titles_below_a_heading() {
+        let text = "Modbus Register Map;;\nModel X, rev 2, 2024;;\n\nNo;Address;Tag Name;Data Type\n1;40001;a;INT16\nNo;Address;Tag Name;Data Type\n2;40002;b;INT16\n";
+        let out = preview(text.as_bytes(), &options(Notation::Modicon)).unwrap();
+        assert_eq!((out.header, out.points.len(), out.skipped.len()), (4, 2, 0));
+        // 사용자가 고른 줄을 따른다
+        let chosen = Options {
+            header: Some(5),
+            ..options(Notation::Modicon)
+        };
+        assert_eq!(preview(text.as_bytes(), &chosen).unwrap().headers[1], "40001");
+        let empty = Options {
+            header: Some(3),
+            ..options(Notation::Modicon)
+        };
+        assert_eq!(preview(text.as_bytes(), &empty).unwrap_err(), "row 3 is empty");
+    }
+
+    #[test]
+    fn leaves_datasheet_notes_in_bit_and_value_columns_alone() {
+        let text = "Address,Name,Type,Length,Bits,Value\n40001,a,uint16,1,bit 0: run,0~100\n40002,b,string(8),4,,\n";
+        let out = preview(text.as_bytes(), &options(Notation::Modicon)).unwrap();
+        assert!(out.skipped.is_empty() && !out.columns.contains_key("length"), "{out:?}");
+        assert!(out.points[0].bits.is_empty() && out.points[0].source.is_none());
+        assert_eq!(out.points[1].length, Some(8));
+    }
+
+    #[test]
     fn waits_for_the_notation() {
         let out = preview(
             b"address\tname\n1\ta\n",
@@ -446,6 +619,8 @@ mod tests {
                 columns: None,
                 area: None,
                 family: None,
+                sheet: None,
+                header: None,
             },
         )
         .unwrap();

@@ -6,6 +6,7 @@ use super::Station;
 use super::ber::{find, group, int, items, only, read_int, take, tlv};
 use super::model::{Model, Node};
 use crate::bank::Fault;
+use crate::fault::{Act, Want};
 use crate::protocol::opcua::physical;
 
 pub const MIN_PDU: usize = 1000;
@@ -26,6 +27,7 @@ pub struct Answer {
     pub pdu: Vec<u8>,
     pub summary: String,
     pub exception: Option<u8>,
+    pub act: Act,
 }
 
 impl Answer {
@@ -34,6 +36,7 @@ impl Answer {
             pdu,
             summary: summary.into(),
             exception: None,
+            act: Act::Pass,
         }
     }
 }
@@ -82,6 +85,14 @@ pub fn handle(station: &Station, pdu: &[u8], limit: usize) -> Answer {
         (Some((2, id)), Some((service, content))) if read_int(id).is_some() => (id, service, content),
         _ => return reject(None, [0x85, 1], "Malformed MMS request"),
     };
+    let act = station.ctx.act(
+        |_| true,
+        match service {
+            0xa4 => Some(Want::Read),
+            0xa5 => Some(Want::Write),
+            _ => None,
+        },
+    );
     let model = station.model();
     let done = match service {
         0x80 => Some(("Status".into(), Ok(group(0xa0, &[[0x80, 1, 0], [0x81, 1, 0]])), None)),
@@ -91,6 +102,7 @@ pub fn handle(station: &Station, pdu: &[u8], limit: usize) -> Answer {
             let parts: Vec<_> = (0x80..).zip(names).map(|(tag, name)| tlv(tag, name.as_bytes())).collect();
             Some(("Identify".into(), Ok(group(0xa2, &parts)), None))
         }
+        0xa4 | 0xa5 if act.rejects() => Some(("Refused".into(), Err(BROKEN), Some(BROKEN.code))),
         0xa4 => read(station, &model, content, limit),
         0xa5 => write(station, &model, content),
         0xa6 => attributes(&model, content).map(|(summary, result)| (summary, result, None)),
@@ -114,7 +126,12 @@ pub fn handle(station: &Station, pdu: &[u8], limit: usize) -> Answer {
             group(0xa2, &[tlv(0x80, id), error]),
         );
     }
-    Answer { pdu, summary, exception }
+    Answer {
+        pdu,
+        summary,
+        exception,
+        act,
+    }
 }
 
 /// `ServiceError` 의 오류 종류와 번호
@@ -123,6 +140,8 @@ struct Refusal {
     code: u8,
 }
 
+/// vmd-state / vmd-operational-problem
+const BROKEN: Refusal = Refusal { class: 0x80, code: 2 };
 /// access / object-non-existent
 const MISSING: Refusal = Refusal { class: 0x87, code: 2 };
 

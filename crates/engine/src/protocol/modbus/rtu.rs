@@ -4,6 +4,7 @@ use tokio::io::AsyncWriteExt;
 use self::framing::{Framer, Item, Step, log_junk};
 use super::{FAMILY, locate, pdu};
 use crate::bank::Slot;
+use crate::fault::{Act, Kind, Later};
 use crate::protocol::transport::{Stream, serve_stream};
 use crate::protocol::{Context, Meta, Protocol, Record, Starting, Support};
 
@@ -25,6 +26,7 @@ impl Protocol for Rtu {
                 &["holding 0", "coil 12"],
             )
             .note("Function codes 1-6, 15 and 16 with CRC-16 framing, on a serial port or as RTU over TCP. Unit 0 is a broadcast: writes reach every device and nothing answers")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -42,22 +44,30 @@ impl Protocol for Rtu {
 
 async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::io::Result<()> {
     let mut framer = Framer::new(&ctx, parse);
-    while let Some(item) = framer.next(&mut stream).await? {
+    let mut later = Later::default();
+    loop {
+        let item = tokio::select! {
+            item = framer.next(&mut stream) => item?,
+            reply = later.due() => {
+                stream.write_all(&reply).await?;
+                continue;
+            }
+        };
+        let Some(item) = item else { return Ok(()) };
         match item {
             Item::Junk(junk) => log_junk(&ctx, &peer, &junk),
             Item::Frame(frame) => {
                 let body = &frame[..frame.len().saturating_sub(2)];
-                if let Some(reply) = answer(&ctx, &peer, &frame, body, seal) {
-                    stream.write_all(&reply).await?;
+                if let Some((reply, act)) = answer(&ctx, &peer, &frame, body, seal) {
+                    later.send(act, &mut stream, reply).await?;
                 }
             }
         }
     }
-    Ok(())
 }
 
 /// 요청 하나(`body` = 국번 + PDU)를 처리하고 로그를 남긴다. `seal` 은 응답을 프레임으로 싼다. RTU 와 ASCII 가 함께 쓴다.
-pub(super) fn answer(ctx: &Context, peer: &str, frame: &[u8], body: &[u8], seal: fn(&[u8]) -> Vec<u8>) -> Option<Vec<u8>> {
+pub(super) fn answer(ctx: &Context, peer: &str, frame: &[u8], body: &[u8], seal: fn(&[u8]) -> Vec<u8>) -> Option<(Vec<u8>, Act)> {
     let (&unit, request) = body.split_first()?;
     let mut record = Record {
         peer: peer.into(),
@@ -69,29 +79,38 @@ pub(super) fn answer(ctx: &Context, peer: &str, frame: &[u8], body: &[u8], seal:
     if unit == 0 {
         if matches!(request.first(), Some(5 | 6 | 15 | 16)) {
             for device in ctx.devices() {
-                ctx.unit(device.unit_id, |_, bank| pdu::handle(bank, request));
+                // 장애로 거절하거나 끊는 기기는 쓰지 않는다
+                ctx.ask(
+                    |other| other.unit_id == device.unit_id,
+                    pdu::want(request),
+                    |_, bank| pdu::handle(bank, request),
+                );
             }
         }
         record.summary.push_str(" broadcast");
         ctx.log(record);
         return None;
     }
-    let answered = ctx.unit(unit, |device, bank| {
-        let (reply, exception) = pdu::handle(bank, request);
-        (device.id.clone(), seal(&[&[unit], reply.as_slice()].concat()), exception)
-    });
-    let Some((device, reply, exception)) = answered else {
+    let answered = ctx.ask(
+        |device| device.unit_id == unit,
+        pdu::want(request),
+        |device, bank| (device.id.clone(), pdu::handle(bank, request)),
+    );
+    let Some(((device, answer), act)) = answered else {
         record.problem = Some("unknownUnit");
         ctx.log(record);
         return None;
     };
+    let (reply, exception) = pdu::refuse(act, request, answer);
+    let reply = seal(&[&[unit], reply.as_slice()].concat());
     ctx.log(Record {
+        act,
         device: Some(device),
         response: Some(&reply),
         exception,
         ..record
     });
-    Some(reply)
+    Some((reply, act))
 }
 
 /// 기능 코드로 요청의 길이를 정한다. 길이를 모르는 기능 코드는 CRC 가 맞는 첫 길이를 프레임으로 본다.

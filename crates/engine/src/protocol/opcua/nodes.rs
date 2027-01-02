@@ -19,6 +19,7 @@ use opcua::types::{
 
 use super::{APPLICATION_URI, MAX_NAMESPACE, node_id, physical, raw_value};
 use crate::bank::{Bank, Fault};
+use crate::fault::{Act, Want};
 use crate::protocol::Context;
 
 pub type Manager = InMemoryNodeManager<Nodes>;
@@ -58,6 +59,11 @@ impl Nodes {
         let point = bank.map.points.get(*row).filter(|point| point.name == *name);
         let point = point.or_else(|| bank.map.point(name))?.clone();
         Some(run(bank, &point))
+    }
+
+    /// 이 요청을 기기 고장으로 거절해야 하는지
+    fn refuses(&self, want: Want) -> bool {
+        matches!(self.ctx.act(|_| true, want), Act::Refuse(_))
     }
 
     fn values(&self, ids: &[&NodeId]) -> Vec<DataValue> {
@@ -110,6 +116,9 @@ impl Nodes {
         let ids: Vec<&NodeId> = wanted.iter().map(|item| &item.node_id).collect();
         let is_value = |item: &&ParsedReadValueId| item.attribute_id == AttributeId::Value;
         let values = if wanted.iter().any(is_value) {
+            if self.refuses(Want::Read) {
+                return wanted.iter().map(|_| failure(StatusCode::BadDeviceFailure)).collect();
+            }
             self.values(&ids)
         } else {
             vec![DataValue::default(); ids.len()]
@@ -216,11 +225,13 @@ impl InMemoryNodeManagerImpl for Nodes {
         Self: 'f,
     {
         Box::pin(async move {
+            let refuses = self.refuses(Want::Write);
             let mut space = space.write();
             let types = context.type_tree.read();
             for item in items {
                 let wanted = item.value();
                 let status = match space.validate_node_write(context, wanted, &*types) {
+                    _ if refuses => StatusCode::BadDeviceFailure,
                     Err(status) => status,
                     Ok(_) if wanted.attribute_id != AttributeId::Value => StatusCode::BadNotWritable,
                     Ok(_) if wanted.index_range.has_range() => StatusCode::BadWriteNotSupported,

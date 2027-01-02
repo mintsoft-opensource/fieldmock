@@ -33,6 +33,7 @@ def simulator(maps, devices, freeze=False):
         command = [binary, "run", str(plant), *(["--freeze"] if freeze else [])]
         env = {**os.environ, "FIELDMOCK_HOME": str(Path(folder, "home"))}
         engine = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        engine.home = Path(folder, "home")
         try:
             while "Running" not in (line := engine.stdout.readline()):
                 assert line, "the simulator stopped"
@@ -40,3 +41,18 @@ def simulator(maps, devices, freeze=False):
         finally:
             engine.terminate()
             engine.wait(10)
+
+
+def control(engine):
+    """Calls the methods the app uses, over the control port of a running simulator."""
+    endpoint = json.loads(next((engine.home / "engines").glob("*.json")).read_text(encoding="utf-8"))
+
+    def call(method, **params):
+        request = {"token": endpoint["token"], "method": method, "params": params, "app": True}
+        with socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=60) as stream:
+            stream.sendall(json.dumps(request).encode() + b"\n")
+            reply = json.loads(stream.makefile(encoding="utf-8").readline())
+        assert not reply.get("error"), f"{method}: {reply['error']}"
+        return reply["result"]
+
+    return call

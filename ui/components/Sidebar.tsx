@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { ChevronsUpDownIcon, CopyPlusIcon, FileUpIcon, FolderIcon, GitBranchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlugIcon, PlusIcon, Rows3Icon, SettingsIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
+import { ChevronsUpDownIcon, CopyPlusIcon, FileUpIcon, FolderIcon, GitBranchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlugIcon, PlusIcon, Rows3Icon, SettingsIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { RightClick } from '@/components/ui/context-menu';
@@ -38,6 +38,7 @@ export function Sidebar(props: {
     const fits = protocols.filter((protocol) => protocol.family === map.family);
     return (fits.find(({ id }) => id === own) ?? fits[0])?.name ?? map.family;
   };
+  const faulty = (id: string) => snapshot?.devices.some((device) => device.fault && device.config.map === id);
   const running = (id: string) => snapshot?.devices.filter((device) => device.running && device.config.map === id).length ?? 0;
   const [search, setSearch] = useState('');
   const [folded, setFolded] = useState(() => localStorage.getItem('sidebar') === 'off');
@@ -98,7 +99,7 @@ export function Sidebar(props: {
         <span className="min-w-0 flex-1 truncate">{props.workspace.split(/[\\/]/).filter(Boolean).at(-1)}</span>
         <ChevronsUpDownIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       </button>
-        <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={t('CSV 가져오기', 'Import CSV')} title={t('CSV 가져오기', 'Import CSV')} onClick={props.onImport}>
+        <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={t('파일에서 가져오기', 'Import from a file')} title={t('파일에서 가져오기', 'Import from a file')} onClick={props.onImport}>
           <FileUpIcon />
         </Button>
         <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={t('새 맵', 'New map')} title={t('새 맵', 'New map')} onClick={props.onNew}>
@@ -135,8 +136,8 @@ export function Sidebar(props: {
                   {map.name}
                 </span>
                 {running(map.id) > 0 && (
-                  <span className="digits flex shrink-0 items-center gap-1.5 text-xs font-medium text-success" title={t('실행 중인 서버 {0}대', '{0} device(s) running', [running(map.id)])}>
-                    <span className="led size-1.5 rounded-full" aria-hidden />
+                  <span className={cn('digits flex shrink-0 items-center gap-1.5 text-xs font-medium', faulty(map.id) ? 'text-warning' : 'text-success')} title={faulty(map.id) ? t('실행 중 · 장애 재현', 'Running · simulating a fault') : t('실행 중인 서버 {0}대', '{0} device(s) running', [running(map.id)])}>
+                    {faulty(map.id) ? <TriangleAlertIcon className="size-3" aria-hidden /> : <span className="led size-1.5 rounded-full" aria-hidden />}
                     {running(map.id)}
                   </span>
                 )}

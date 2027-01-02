@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use super::le32;
 use super::symbols::{INVALID_DATA, INVALID_GROUP, INVALID_SIZE, SYMBOL_NOT_FOUND, Symbol, find, read_range, table, write_range};
 use crate::bank::Bank;
+use crate::fault::Want;
 
 /// 응답 하나에 담는 데이터의 최대 길이
 const MAX_REPLY: usize = 1024 * 1024;
@@ -50,6 +51,17 @@ pub fn refuse(command: u16, reason: &str, error: u32) -> Answer {
         summary: reason.into(),
         error,
         header_error: error,
+    }
+}
+
+/// 값을 다루는 명령인지. 심볼과 핸들을 찾는 것은 아니다
+pub fn want(command: u16, data: &[u8]) -> Option<Want> {
+    let group = u32::from_le_bytes(*data.first_chunk()?);
+    match (command, group) {
+        (2, _) | (9, SUM_READ) => Some(Want::Read),
+        (3, RELEASE_HANDLE) => None,
+        (3, _) | (9, SUM_WRITE | SUM_READ_WRITE) => Some(Want::Write),
+        _ => None,
     }
 }
 

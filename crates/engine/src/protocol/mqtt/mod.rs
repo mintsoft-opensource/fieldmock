@@ -5,6 +5,7 @@ use std::time::Duration;
 use fieldmock_core::Point;
 
 use crate::bank::{Fault, Slot};
+use crate::fault::Kind::Silent;
 use crate::protocol::{Context, Field, Meta, Protocol, Starting, Support};
 
 pub mod broker;
@@ -37,6 +38,7 @@ impl Protocol for Mqtt {
             .field(Field::select("qos", "QoS", &["0", "1"]))
             .address("topic, without wildcards. Writes arrive on <topic>/set", &["plant/line1/temperature"])
             .note("Publishes each point to its topic as a retained message and takes writes from <topic>/set, either through the built-in broker or as a client of another broker. QoS 0 and 1. No TLS, no QoS 2, no MQTT 5, and the built-in broker keeps no session after a disconnect")
+            .faults(&[Silent])
             .ready()
     }
 

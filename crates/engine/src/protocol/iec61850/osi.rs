@@ -10,6 +10,7 @@ use tokio::net::TcpStream;
 use super::ber::{find, group, int, items, only, read_int, tlv};
 use super::mms::{self, Answer};
 use super::{MAX_PDU, Station};
+use crate::fault::Act;
 use crate::protocol::Record;
 
 /// 아래 계층의 머리를 더한 요청 하나의 최대 크기
@@ -63,6 +64,7 @@ pub async fn serve(mut stream: TcpStream, peer: SocketAddr, station: Arc<Station
                         pdu: answer,
                         summary: "Transport connect".into(),
                         exception: None,
+                        act: Act::Pass,
                     })
                 }
                 None => Step::Malformed,
@@ -117,9 +119,10 @@ pub async fn serve(mut stream: TcpStream, peer: SocketAddr, station: Arc<Station
             response: Some(&answer.pdu),
             summary: answer.summary,
             exception: answer.exception,
+            act: answer.act,
             ..record
         });
-        stream.write_all(&answer.pdu).await?;
+        answer.act.send(&mut stream, &answer.pdu).await?;
         if last {
             return stream.shutdown().await;
         }
@@ -222,6 +225,7 @@ fn session(station: &Station, link: &mut Link, data: &[u8]) -> Option<Step> {
                 pdu: put(0x0e, &body),
                 summary: "Associate".into(),
                 exception: None,
+                act: Act::Pass,
             }))
         }
         // FINISH → DISCONNECT. 응용은 A-RELEASE (62 → 63) 다.
@@ -231,6 +235,7 @@ fn session(station: &Station, link: &mut Link, data: &[u8]) -> Option<Step> {
                 pdu: put(0x0a, &put(0xc1, &release)),
                 summary: "Release".into(),
                 exception: None,
+                act: Act::Pass,
             }))
         }
         0x19 => Some(Step::Close("Abort")),

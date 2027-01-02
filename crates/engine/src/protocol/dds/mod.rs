@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, Transport, transport};
 use crate::bank::Slot;
+use crate::fault::Kind;
 use crate::workspace::DeviceConfig;
 
 pub mod client;
@@ -29,6 +30,7 @@ impl Protocol for Dds {
             .field(Field::text("network", "Network address", "").help("Use only the network interface with this IP address. Leave empty to use all"))
             .address("topic name: letters, digits and _ / : . -", &["plant/line1/temperature"])
             .note("Publishes every point as one topic of the type FieldMock::Point { string name; double value; string text; long long timestamp; } (scaled value, NaN for text; Unix time in ms), reliable and transient local. No subscriptions, no user-defined types, no security. Discovery uses multicast, so the device is visible on the local network and only the FieldMock app can add it")
+            .faults(&[Kind::Silent])
             .ready();
         // 여는 포트는 도메인 번호가 정하므로(7400 + 250 × 도메인) 주소·포트 칸이 없는 전송으로 알린다
         meta.transports = vec![Transport::Client];
@@ -180,6 +182,7 @@ impl Station {
     }
 
     fn publish(&mut self) {
+        let act = self.ctx.holds_back();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as i64);
@@ -191,9 +194,13 @@ impl Station {
         self.writers.retain(|topic, _| samples.iter().any(|(wanted, _)| wanted == topic));
         for (topic, sample) in samples {
             let payload = Adapter::to_bytes(&sample).unwrap_or_default();
-            let summary = match self.write(&topic, sample) {
-                Ok(text) => format!("{topic} = {text}"),
-                Err(error) => format!("{topic}: not published: {error}"),
+            let summary = if act.mutes() {
+                topic.clone()
+            } else {
+                match self.write(&topic, sample) {
+                    Ok(text) => format!("{topic} = {text}"),
+                    Err(error) => format!("{topic}: not published: {error}"),
+                }
             };
             self.ctx.log(Record {
                 peer: self.ctx.endpoint().to_string(),
@@ -201,6 +208,7 @@ impl Station {
                 unasked: true,
                 request: &payload,
                 summary,
+                act,
                 ..Record::default()
             });
         }

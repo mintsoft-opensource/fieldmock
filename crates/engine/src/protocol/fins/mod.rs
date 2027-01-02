@@ -10,6 +10,7 @@ use tokio::net::TcpStream;
 
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, transport};
 use crate::bank::Slot;
+use crate::fault::{Act, Kind, Mailer, Want};
 use crate::workspace::DeviceConfig;
 
 mod area;
@@ -38,6 +39,7 @@ impl Protocol for Fins {
             )
             .order("CDAB")
             .note("Memory area read, write, fill and multiple read (0101, 0102, 0103, 0104), CPU unit data and status read (0501, 0601), FINS/TCP node handshake. No timers, counters or CV-mode area codes")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -57,16 +59,17 @@ impl Protocol for Fins {
                     transport::listen(address, move |stream, peer| serve(stream, peer, ctx.clone(), nodes.clone())).await
                 }
                 Endpoint::Udp(address) => {
-                    let socket = transport::bind_udp(address).await?;
+                    let socket = Arc::new(transport::bind_udp(address).await?);
                     Ok(Running::new(tokio::spawn(async move {
+                        let mut mailer = Mailer::new(&socket);
                         let mut buffer = vec![0u8; MAX_FRAME + 1];
                         loop {
                             let Ok((size, peer)) = socket.recv_from(&mut buffer).await else {
                                 continue;
                             };
                             let request = buffer.get(..size).unwrap_or_default();
-                            if let Some(reply) = answer(&ctx, peer, request) {
-                                let _ = socket.send_to(&reply, peer).await;
+                            if let Some((reply, act)) = answer(&ctx, peer, request) {
+                                mailer.send(act, reply, peer).await;
                             }
                         }
                     })))
@@ -91,7 +94,7 @@ fn malformed(ctx: &Context, peer: SocketAddr, request: &[u8]) {
 }
 
 /// FINS 프레임 하나에 답한다. 답하지 않을 프레임이면 `None`.
-fn answer(ctx: &Context, peer: SocketAddr, request: &[u8]) -> Option<Vec<u8>> {
+fn answer(ctx: &Context, peer: SocketAddr, request: &[u8]) -> Option<(Vec<u8>, Act)> {
     let Some((&[icf, _, _, dna, da1, da2, sna, sa1, sa2, sid, mrc, src], data)) = request.split_first_chunk::<HEADER>() else {
         malformed(ctx, peer, request);
         return None;
@@ -101,10 +104,19 @@ fn answer(ctx: &Context, peer: SocketAddr, request: &[u8]) -> Option<Vec<u8>> {
         malformed(ctx, peer, request);
         return None;
     }
-    let done = ctx.only(|device, bank| {
-        let outcome = (da1 == 0 || da1 == node(device)).then(|| command::handle(bank, [mrc, src], data));
-        (device.id.clone(), outcome)
-    })?;
+    let want = match [mrc, src] {
+        [1, 1 | 4] => Some(Want::Read),
+        [1, 2 | 3] => Some(Want::Write),
+        _ => None,
+    };
+    let (done, act) = ctx.ask(
+        |_| true,
+        want,
+        |device, bank| {
+            let outcome = (da1 == 0 || da1 == node(device)).then(|| command::handle(bank, [mrc, src], data));
+            (device.id.clone(), outcome)
+        },
+    )?;
     let (device, Some(outcome)) = done else {
         ctx.log(Record {
             peer: peer.to_string(),
@@ -133,9 +145,10 @@ fn answer(ctx: &Context, peer: SocketAddr, request: &[u8]) -> Option<Vec<u8>> {
             outcome.summary
         },
         exception: failed.then_some(outcome.end_code as u8),
+        act,
         ..Record::default()
     });
-    reply
+    reply.map(|reply| (reply, act))
 }
 
 /// 접속 중인 클라이언트 노드 번호
@@ -235,8 +248,8 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, nodes: Nod
                 }
             }
             (2, Some(_)) => {
-                if let Some(reply) = answer(&ctx, peer, body) {
-                    stream.write_all(&envelope(2, 0, &reply)).await?;
+                if let Some((reply, act)) = answer(&ctx, peer, body) {
+                    act.send(&mut stream, &envelope(2, 0, &reply)).await?;
                 }
             }
             // 접속 확인에는 답하지 않는다

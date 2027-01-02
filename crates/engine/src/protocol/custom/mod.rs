@@ -9,6 +9,7 @@ use serde_json::Value as Json;
 
 use super::{Context, Field, Meta, Record};
 use crate::bank::{Bank, Slot};
+use crate::fault::{Act, Want};
 use crate::workspace::DeviceConfig;
 
 pub mod client;
@@ -456,9 +457,16 @@ fn body_now(ctx: &Context, layout: &Layout) -> usize {
 }
 
 /// 받은 프레임 하나를 처리하고 보낼 프레임을 돌려준다.
-fn answer(ctx: &Context, layout: &Layout, peer: SocketAddr, bytes: &[u8], kind: Kind) -> Option<Vec<u8>> {
+fn answer(ctx: &Context, layout: &Layout, peer: SocketAddr, bytes: &[u8], kind: Kind) -> Option<(Vec<u8>, Act)> {
+    let want = match kind {
+        Kind::Request => Some(Want::Read),
+        Kind::Write => Some(Want::Write),
+        _ => None,
+    };
+    let act = ctx.act(|_| true, want);
     let done = ctx.only(|device, bank| {
         let result = match kind {
+            _ if act.rejects() => Ok((None, "closed".into())),
             Kind::Request => layout.frame(bank).map(|frame| (Some(frame), "request".to_string())),
             Kind::Write => layout.body_length(bank).and_then(|length| {
                 let (written, kept) = store(bank, layout.open(bytes, length)?);
@@ -487,9 +495,13 @@ fn answer(ctx: &Context, layout: &Layout, peer: SocketAddr, bytes: &[u8], kind: 
         response: reply.as_deref(),
         summary,
         problem,
+        act,
         ..Record::default()
     });
-    reply
+    match act {
+        Act::Close => Some((Vec::new(), act)),
+        _ => reply.map(|reply| (reply, act)),
+    }
 }
 
 fn unknown(layout: &Layout) -> String {
@@ -515,7 +527,8 @@ fn wrong_length(ctx: &Context, peer: SocketAddr, bytes: &[u8], wanted: usize) {
 }
 
 /// 주기 전송 한 번의 프레임
-fn pushed(ctx: &Context, layout: &Layout, peer: SocketAddr) -> Option<Vec<u8>> {
+fn pushed(ctx: &Context, layout: &Layout, peer: SocketAddr) -> Option<(Vec<u8>, Act)> {
+    let act = ctx.holds_back();
     let (device, result) = ctx.only(|device, bank| (device.id.clone(), layout.frame(bank)))?;
     let (frame, summary) = match result {
         Ok(frame) => (Some(frame), "push".to_string()),
@@ -528,9 +541,10 @@ fn pushed(ctx: &Context, layout: &Layout, peer: SocketAddr) -> Option<Vec<u8>> {
         request: frame.as_deref().unwrap_or_default(),
         summary,
         problem: frame.is_none().then_some("malformed"),
+        act,
         ..Record::default()
     });
-    frame
+    frame.map(|frame| (frame, act))
 }
 
 #[cfg(test)]

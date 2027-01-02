@@ -6,6 +6,7 @@ import { memo, useCallback, useEffect, useState } from 'react';
 import { DeviceState, Empty, Note, type Question } from '@/components/common';
 import { ConnectDialog } from '@/components/ConnectDialog';
 import { DeviceForm } from '@/components/DeviceForm';
+import { FaultButton } from '@/components/FaultButton';
 import { LiveValue } from '@/components/Inspector';
 import { Log } from '@/components/Log';
 import { StartHint, StartServer } from '@/components/StartServer';
@@ -165,6 +166,7 @@ function Details({ device, map, rev, refresh, fail, onEdit, onDelete }: { device
             <Switch checked={device.frozen} disabled={!device.running} onCheckedChange={(on) => void call(on ? 'freeze_values' : 'unfreeze_values', { device: config.id }).catch(fail).then(refresh)} />
             {t('값 멈추기', 'Freeze values')}
           </label>
+          <FaultButton device={device} refresh={refresh} fail={fail} />
         </div>
       </header>
       {connecting && (

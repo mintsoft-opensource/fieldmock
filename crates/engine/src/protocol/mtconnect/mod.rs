@@ -8,6 +8,7 @@ use axum::http::Method;
 use fieldmock_core::Point;
 
 use crate::bank::{Bank, Slot};
+use crate::fault::Kind;
 use crate::protocol::http::server::{self, Call, Reply};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Running, Starting, Support};
 
@@ -31,6 +32,7 @@ impl Protocol for MtConnect {
                 &["sample/POSITION/x1", "event/EXECUTION/exec", "condition/SYSTEM/sys"],
             )
             .note("probe, current and sample (from, count) as MTConnect 1.3 XML with a sequence buffer of 16384 changes. Not checked against an independent client, only against the official schemas. Read only. No path filter, no current at, no streaming (interval), no assets")
+            .faults(&Kind::ALL)
             .ready()
     }
 

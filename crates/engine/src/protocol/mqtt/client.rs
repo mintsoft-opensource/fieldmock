@@ -11,6 +11,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
 
 use super::broker::{Broker, Peer};
 use super::codec::{self, Connect, Message, Packet, malformed};
+use crate::fault::Act;
 use crate::protocol::transport::{self, Stream};
 use crate::protocol::{Context, Endpoint, Record, Running};
 
@@ -130,6 +131,7 @@ async fn session<S: Stream>(stream: S, ctx: &Context, peer: &str, app: &mut impl
         waiting: HashSet::new(),
         asked: Instant::now(),
         subscribed: HashSet::new(),
+        missed: false,
     };
     // 읽기는 중간에 끊으면 안 되므로 따로 끝까지 돌리고 완성된 패킷만 넘긴다
     tokio::select! {
@@ -156,13 +158,15 @@ struct Link<'a, W> {
     waiting: HashSet<u16>,
     asked: Instant,
     subscribed: HashSet<String>,
+    /// 장애로 보내지 못한 것이 있다. 풀리면 처음 접속한 때처럼 모두 다시 알린다
+    missed: bool,
 }
 
 impl<W: AsyncWrite + Unpin> Link<'_, W> {
     async fn drive(&mut self, mut packets: mpsc::Receiver<Packet>, app: &mut impl App) -> Result<()> {
         self.subscribe(app).await?;
         let first = app.online();
-        self.publish(first).await?;
+        self.tell(first).await?;
         let period = app.period();
         let mut ticks = interval_at(Instant::now() + period, period);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -191,7 +195,13 @@ impl<W: AsyncWrite + Unpin> Link<'_, W> {
                         continue;
                     }
                     self.subscribe(app).await?;
-                    let messages = app.tick();
+                    // 번호를 매긴 뒤에 버리면 순번이 비므로 만들기 전에 정한다
+                    let act = self.ctx.holds_back();
+                    if act.mutes() {
+                        self.hush("PUBLISH".into(), act);
+                        continue;
+                    }
+                    let messages = if std::mem::take(&mut self.missed) { app.online() } else { app.tick() };
                     self.publish(messages).await?;
                 }
             }
@@ -210,7 +220,7 @@ impl<W: AsyncWrite + Unpin> Link<'_, W> {
                 if let Some(reply) = reply {
                     self.write(&reply).await?;
                 }
-                self.publish(answers).await?;
+                self.tell(answers).await?;
             }
             codec::PUBACK => {
                 self.waiting.remove(&packet.id().unwrap_or(0));
@@ -241,6 +251,30 @@ impl<W: AsyncWrite + Unpin> Link<'_, W> {
         let bytes = codec::subscribe(id, filters, 1);
         note(self.ctx, self.peer, &bytes, None, format!("SUBSCRIBE to {} topics", filters.len()));
         self.write(&bytes).await
+    }
+
+    /// 알림이 이어지는 중에 보내는 것. 장애면 통째로 버린다
+    async fn tell(&mut self, messages: Vec<Message>) -> Result<()> {
+        let act = self.ctx.holds_back();
+        if !act.mutes() {
+            return self.publish(messages).await;
+        }
+        for message in messages {
+            self.missed = true;
+            self.hush(format!("PUBLISH {}", message.topic), act);
+        }
+        Ok(())
+    }
+
+    fn hush(&self, summary: String, act: Act) {
+        self.ctx.log(Record {
+            peer: self.peer.into(),
+            device: self.ctx.only(|device, _| device.id.clone()),
+            summary,
+            unasked: true,
+            act,
+            ..Record::default()
+        });
     }
 
     async fn publish(&mut self, messages: Vec<Message>) -> Result<()> {

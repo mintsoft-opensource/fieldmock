@@ -12,6 +12,7 @@ use tokio::time::{Instant, sleep};
 use super::transport::{self, Stream};
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, endpoint_of};
 use crate::bank::Slot;
+use crate::fault::{Act, Kind, Later, Want};
 use crate::workspace::DeviceConfig;
 
 mod apdu;
@@ -48,6 +49,7 @@ impl Protocol for Dlt698 {
             .field(clock::field())
             .address("OAD, 8 hex digits: OI, attribute, index", &["00100200", "20000201", "40000200"])
             .note("CONNECT and RELEASE, GET Normal and NormalList, SET Normal and NormalList; LINK login and heartbeat. A point's raw number is sent in the type of the point. No security (ESAM), records, actions, reports or fragmentation")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -113,12 +115,17 @@ type Links = HashMap<String, Link>;
 async fn serve(stream: &mut dyn Stream, peer: &str, ctx: &Context, mut links: Option<Links>) -> Io<()> {
     let mut splitter = Splitter::new(frame::look);
     let mut limit = frame::MAX_APDU;
+    let mut later = Later::default();
     loop {
         if let Some(links) = &mut links {
             keep_alive(stream, peer, ctx, links).await?;
         }
         let piece = tokio::select! {
             piece = splitter.next(stream) => piece?,
+            reply = later.due() => {
+                stream.write_all(&reply).await?;
+                continue;
+            }
             () = sleep(Duration::from_millis(500)), if links.is_some() => continue,
         };
         let reply = match piece {
@@ -131,8 +138,8 @@ async fn serve(stream: &mut dyn Stream, peer: &str, ctx: &Context, mut links: Op
                 None
             }
         };
-        if let Some(reply) = reply {
-            stream.write_all(&reply).await?;
+        if let Some((reply, act)) = reply {
+            later.send(act, stream, reply).await?;
         }
     }
 }
@@ -146,7 +153,7 @@ fn malformed<'a>(peer: &str, request: &'a [u8]) -> Record<'a> {
     }
 }
 
-fn answer(bytes: &[u8], peer: &str, ctx: &Context, links: Option<&mut Links>, limit: &mut usize) -> Option<Vec<u8>> {
+fn answer(bytes: &[u8], peer: &str, ctx: &Context, links: Option<&mut Links>, limit: &mut usize) -> Option<(Vec<u8>, Act)> {
     let frame = Frame::parse(bytes)?;
     // 같은 회선의 다른 기기가 낸 응답
     if !frame.is_from_client() {
@@ -181,11 +188,19 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, links: Option<&mut Links>, li
         });
         return None;
     }
-    let done = ctx.with(mine, |device, bank| {
+    let want = match frame.apdu.first() {
+        Some(5) => Some(Want::Read),
+        Some(6) => Some(Want::Write),
+        _ => None,
+    };
+    let done = ctx.ask(mine, want, |device, bank| {
         let (reply, error) = apdu::handle(bank, &frame.apdu, limit);
         (device.id.clone(), frame.reply(&own(device), reply).build(), error)
     });
+    let act = done.as_ref().map(|(_, act)| *act).unwrap_or_default();
+    let done = done.map(|(done, _)| done);
     ctx.log(Record {
+        act,
         unasked: false,
         peer: peer.into(),
         unit: 0,
@@ -196,7 +211,7 @@ fn answer(bytes: &[u8], peer: &str, ctx: &Context, links: Option<&mut Links>, li
         exception: done.as_ref().and_then(|(_, _, error)| *error),
         problem: done.is_none().then_some("unknownUnit"),
     });
-    done.map(|(_, reply, _)| reply)
+    done.map(|(_, reply, _)| (reply, act))
 }
 
 /// 로그인하지 않은 기기는 로그인을, 나머지는 주기마다 심박을 보낸다.

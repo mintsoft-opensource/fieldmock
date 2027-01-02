@@ -1,18 +1,32 @@
 'use client';
 
-import { CopyPlusIcon, SaveIcon, Trash2Icon } from 'lucide-react';
-import { CommitInput, FormDialog, FormRow, Select } from '@/components/common';
+import { CopyPlusIcon, DownloadIcon, SaveIcon, Trash2Icon } from 'lucide-react';
+import { useState } from 'react';
+import { CommitInput, FormDialog, FormRow, Note, Select } from '@/components/common';
 import { notationName } from '@/components/Editor';
 import { Button } from '@/components/ui/button';
+import { call, saveFile } from '@/lib/api';
+import { explain } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
 import { familyOf, MODBUS, useProtocols } from '@/lib/protocols';
 import { type BaseMap, NOTATIONS, ORDERS, ORDERS16 } from '@/lib/types';
 
 /** 맵 하나의 설정과 복제·삭제. 고친 설정은 항목과 함께 저장한다 */
 export function MapSettings({ id, map, editable, savable, onChange, onSave, onDuplicate, onDelete, onClose }: { id: string; /** 만들 수 없는 맵이면 null */ map: BaseMap | null; editable: boolean; savable: boolean; onChange: (fields: Partial<BaseMap>) => void; onSave: () => void; onDuplicate: () => void; onDelete: () => void; onClose: () => void }) {
-  const { t } = usePreferences();
+  const { t, language } = usePreferences();
+  const [exported, setExported] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const modbus = familyOf(map) === MODBUS;
   const memory = modbus || !!useProtocols().find((protocol) => protocol.family === familyOf(map))?.memory;
+  const save = async (format: 'xlsx' | 'csv') => {
+    setExported(null);
+    try {
+      const { data } = await call<{ data: string }>('export_map', { map, format, korean: language === 'ko' });
+      const path = await saveFile(`${map!.name.replace(/[\\/:*?"<>|]/g, '_').trim() || id}.${format}`, data);
+      if (path) setExported({ tone: 'info', text: t('저장했습니다: {0}', 'Saved to {0}', [path]) });
+    } catch (error) {
+      setExported({ tone: 'error', text: explain(error, language) });
+    }
+  };
   return (
     <FormDialog
       className="sm:max-w-xl"
@@ -72,6 +86,19 @@ export function MapSettings({ id, map, editable, savable, onChange, onSave, onDu
               </FormRow>
             </>
           )}
+          <FormRow as="div" label={t('내보내기', 'Export')} hint={t('엑셀 파일은 다시 가져오면 같은 맵이 됩니다. CSV 에는 맵 설정이 들어가지 않습니다.', 'Importing the Excel file again gives the same map. CSV leaves out the map settings.')}>
+            <span className="flex gap-2">
+              <Button variant="outline" onClick={() => void save('xlsx')}>
+                <DownloadIcon />
+                {t('엑셀', 'Excel')}
+              </Button>
+              <Button variant="outline" onClick={() => void save('csv')}>
+                <DownloadIcon />
+                CSV
+              </Button>
+            </span>
+          </FormRow>
+          {exported && <Note tone={exported.tone}>{exported.text}</Note>}
         </>
       )}
     </FormDialog>

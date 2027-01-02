@@ -8,6 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::bank::Slot;
+use crate::fault::{Act, Kind};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
@@ -41,6 +42,7 @@ impl Protocol for Iec104 {
                 &["M_ME_NC_1:1001", "M_SP_NA_1:100", "C_SC_NA_1:5000", "C_SE_NC_1:6000"],
             )
             .note("STARTDT, STOPDT, TESTFR, I and S frames with k and w windows and t1, t2 and t3, station interrogation, read command, clock synchronisation (confirmed, the clock is not changed), spontaneous changes while data transfer is started, single, double and set-point commands (direct execute). A monitored point with the same object address as a command follows it. Values are sent before scale and offset; time tags are UTC. No select-before-operate, no interrogation groups, no counters, no file transfer, no redundancy groups, no TLS")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -94,11 +96,21 @@ struct Session {
     device: String,
     link: Link,
     watch: asdu::Watch,
+    late: Vec<Late>,
+}
+
+/// 늦추고 있는 답. 기다리는 동안 링크의 타이머와 시험 프레임은 그대로 돈다
+struct Late {
+    due: Instant,
+    act: Act,
+    frame: Vec<u8>,
+    answer: asdu::Answer,
 }
 
 impl Session {
-    fn log(&self, request: &[u8], response: Option<&[u8]>, exception: Option<u8>, problem: Option<&'static str>, unasked: bool) {
+    fn log(&self, request: &[u8], response: Option<&[u8]>, exception: Option<u8>, problem: Option<&'static str>, unasked: bool, act: Act) {
         self.ctx.log(Record {
+            act,
             unasked,
             peer: self.peer.clone(),
             device: Some(self.device.clone()),
@@ -112,17 +124,17 @@ impl Session {
     }
 
     /// 받은 APDU 하나를 처리하고 바로 보낼 바이트를 돌려준다.
-    fn receive(&mut self, frame: &[u8]) -> Result<Vec<u8>, Broken> {
+    fn receive(&mut self, frame: &[u8]) -> Result<(Vec<u8>, Act), Broken> {
         let now = Instant::now();
         let input = match self.link.accept(frame.get(2..).unwrap_or_default(), now) {
             Ok(input) => input,
             Err(broken) => {
-                self.log(frame, None, None, Some("malformed"), false);
+                self.log(frame, None, None, Some("malformed"), false, Act::Pass);
                 return Err(broken);
             }
         };
         let gone = Broken("the device has stopped");
-        let (mut refused, mut problem, mut control) = (None, None, false);
+        let (mut refused, mut problem, mut control, mut act) = (None, None, false, Act::Pass);
         match input {
             Input::Control => control = true,
             Input::Started => {
@@ -131,11 +143,30 @@ impl Session {
             }
             Input::Asdu(asdu) => {
                 let watch = &mut self.watch;
-                let answer = self
+                let answer;
+                (answer, act) = self
                     .ctx
-                    .only(|device, bank| asdu::handle(bank, watch, common_address(device), asdu))
+                    .ask(
+                        |_| true,
+                        asdu::want(asdu),
+                        |device, bank| asdu::handle(bank, watch, common_address(device), asdu),
+                    )
                     .ok_or(gone)?;
-                for asdu in answer.asdus {
+                let answer = if act.rejects() { asdu::deny(asdu) } else { answer };
+                if let Act::Delay(wait) = act {
+                    if self.late.len() >= MAX_BACKLOG {
+                        return Err(Broken("too many unacknowledged replies"));
+                    }
+                    self.late.push(Late {
+                        due: now + wait,
+                        act,
+                        frame: frame.to_vec(),
+                        answer,
+                    });
+                    return Ok((std::mem::take(&mut self.link.out).concat(), Act::Pass));
+                }
+                // 순번이 비면 상대가 접속을 끊으므로 보내지 않을 답에는 순번을 주지 않는다
+                for asdu in answer.asdus.into_iter().filter(|_| !act.mutes()) {
                     self.link.push(asdu, now);
                 }
                 refused = answer.refused;
@@ -149,18 +180,42 @@ impl Session {
             refused,
             problem,
             control,
+            act,
         );
         if self.link.backlog() > MAX_BACKLOG {
             return Err(Broken("too many unacknowledged replies"));
         }
-        Ok(reply)
+        Ok((reply, act))
+    }
+
+    /// 때가 된 늦은 답을 보낸다
+    fn release(&mut self) -> Vec<u8> {
+        let now = Instant::now();
+        let mut out = Vec::new();
+        while let Some(at) = self.late.iter().position(|late| late.due <= now) {
+            let late = self.late.remove(at);
+            for asdu in late.answer.asdus {
+                self.link.push(asdu, now);
+            }
+            let reply = std::mem::take(&mut self.link.out).concat();
+            self.log(
+                &late.frame,
+                Some(reply.as_slice()).filter(|reply| !reply.is_empty()),
+                late.answer.refused,
+                late.answer.malformed.then_some("malformed"),
+                false,
+                late.act,
+            );
+            out.extend(reply);
+        }
+        out
     }
 
     /// 타이머와 자발 전송. 앞서 보낼 것이 남아 있으면 비교를 미뤄 쌓이지 않게 한다.
     fn poll(&mut self) -> Result<Vec<u8>, Broken> {
         let now = Instant::now();
         self.link.expire(now)?;
-        if self.link.is_started() && self.link.backlog() == 0 {
+        if self.link.is_started() && self.link.backlog() == 0 && !self.ctx.holds_back().mutes() {
             let watch = &mut self.watch;
             let changes = self
                 .ctx
@@ -172,7 +227,7 @@ impl Session {
         }
         let sent = std::mem::take(&mut self.link.out);
         for frame in &sent {
-            self.log(frame, None, None, None, true);
+            self.log(frame, None, None, None, true, Act::Pass);
         }
         Ok(sent.concat())
     }
@@ -190,6 +245,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
         device: device.id,
         link: Link::new(limits, Instant::now()),
         watch: asdu::Watch::default(),
+        late: Vec::new(),
     };
     let mut scan = tokio::time::interval(SCAN);
     scan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -197,6 +253,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
     let mut chunk = [0u8; 1024];
     loop {
         let mut out = Vec::new();
+        let due = session.late.iter().map(|late| late.due).min();
         tokio::select! {
             read = stream.read(&mut chunk) => {
                 let count = read?;
@@ -209,14 +266,20 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
                         Ok(Some(size)) => size,
                         Ok(None) => break,
                         Err(broken) => {
-                            session.log(&buffer, None, None, Some("malformed"), false);
+                            session.log(&buffer, None, None, Some("malformed"), false, Act::Pass);
                             return Err(closed(broken));
                         }
                     };
                     let frame: Vec<u8> = buffer.drain(..size).collect();
-                    out.extend(session.receive(&frame).map_err(closed)?);
+                    let (reply, act) = session.receive(&frame).map_err(closed)?;
+                    // 링크 계층의 확인은 응답 없음이어도 보낸다
+                    if !matches!(act, Act::Silent) {
+                        act.ready().await?;
+                    }
+                    out.extend(reply);
                 }
             }
+            _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now).into()), if due.is_some() => out = session.release(),
             _ = scan.tick() => out = session.poll().map_err(closed)?,
             _ = tokio::time::sleep_until(session.link.deadline().into()) => out = session.poll().map_err(closed)?,
         }

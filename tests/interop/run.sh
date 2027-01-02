@@ -31,6 +31,8 @@ check() { # 이름 파이썬버전 [패키지...]
 
 only=("$@")
 check modbus_serial 3.13 pymodbus==3.17.0
+check faults 3.13 pymodbus==3.17.0
+check excel 3.13 openpyxl==3.1.5 xlwt==1.3.0 odfpy==1.4.1
 check modbus_ascii_client 3.13 pymodbus==3.17.0 pyyaml==6.0.3
 check sunspec 3.13 pysunspec2==1.3.8 pyyaml==6.0.3
 check sunspec_storage 3.13 pysunspec2==1.3.8 pyyaml==6.0.3

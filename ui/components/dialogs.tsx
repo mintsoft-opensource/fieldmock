@@ -1,14 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Field, FormDialog, Note, Select } from '@/components/common';
+import { cn } from 'cn';
+import { FileSpreadsheetIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CommitInput, Field, FormDialog, Note, Select } from '@/components/common';
 import { notationName } from '@/components/Editor';
 import { ProtocolPicker } from '@/components/ProtocolPicker';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { formatAddress } from '@/lib/address';
-import { call } from '@/lib/api';
+import { call, readTable, watchDrops } from '@/lib/api';
 import { slug, uniqueName } from '@/lib/edit';
 import { explain } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
@@ -124,14 +126,33 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
 }
 
 export function ImportDialog(props: Common & { target: BaseMap | null; onAppend: (points: Point[]) => void }) {
-  return props.open ? <ImportCsv {...props} /> : null;
+  return props.open ? <ImportFile {...props} /> : null;
 }
 
-const FIELDS = ['address', 'name', 'type', 'area', 'scale', 'offset', 'unit', 'access', 'order', 'description'] as const;
+const FIELDS = ['address', 'name', 'type', 'area', 'scale', 'offset', 'unit', 'access', 'order', 'description', 'length', 'byte', 'bits', 'value'] as const;
+const EXPORTED = new Set<string>(['length', 'byte', 'bits', 'value']);
+const MAX_BYTES = 20 * 1024 * 1024;
 
-function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & { target: BaseMap | null; onAppend: (points: Point[]) => void }) {
+const base64 = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+interface ImportOptions {
+  notation: Notation | '';
+  area: Area;
+  columns: Record<string, number> | null;
+  family: string;
+  sheet: string | null;
+  header: number | null;
+}
+
+function ImportFile({ onClose, snapshot, onCreate, target, onAppend }: Common & { target: BaseMap | null; onAppend: (points: Point[]) => void }) {
   const { t, language } = usePreferences();
-  const [file, setFile] = useState<{ name: string; bytes: number[] } | null>(null);
+  const [file, setFile] = useState<{ name: string; data: string } | null>(null);
   const [notation, setNotation] = useState<Notation | ''>('');
   const [area, setArea] = useState<Area>('holding');
   const [family, setFamily] = useState(familyOf(target));
@@ -144,24 +165,77 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const read = async (bytes: number[], options: { notation: Notation | ''; area: Area; columns: Record<string, number> | null; family?: string }) => {
+  const [over, setOver] = useState(false);
+  const [reading, setReading] = useState(false);
+  const turn = useRef(0);
+  const asked = useRef<ImportOptions | null>(null);
+
+  /** 바꾼 것만 넘긴다. 파일을 새로 고르면 시트·줄·열을 처음부터 찾는다 */
+  const read = async (data: string, changes: Partial<ImportOptions>): Promise<ImportPreview | null> => {
+    const shown: ImportOptions = { notation, area, family, columns: preview?.columns ?? null, sheet: preview?.sheet ?? null, header: preview?.header ?? null };
+    // 읽는 중에 또 바꾸면 앞서 바꾼 것에 더한다
+    const options = { ...(asked.current ?? shown), ...changes };
+    asked.current = options;
+    const mine = ++turn.current;
+    setReading(true);
     try {
-      setPreview(await call<ImportPreview>('import_csv', { bytes, options: { ...options, family: options.family ?? family, notation: options.notation || null } }));
+      const next = await call<ImportPreview>('import_file', { data, options: { ...options, notation: options.notation || null } });
+      if (mine !== turn.current) return null;
+      // 화면의 선택과 읽은 항목이 어긋나지 않게 함께 바꾼다
+      setPreview(next);
+      setNotation(options.notation);
+      setArea(options.area);
+      setFamily(options.family);
       setError(null);
+      return next;
     } catch (error) {
-      setPreview(null);
+      // 고른 행이 비었을 때처럼 다시 고를 수 있게 앞의 미리보기는 남긴다
+      if (mine !== turn.current) return null;
       setError(explain(error, language));
+      return null;
+    } finally {
+      if (mine === turn.current) {
+        asked.current = null;
+        setReading(false);
+      }
     }
   };
   const choose = async (picked: File | undefined) => {
     if (!picked) return;
-    if (picked.size > 5 * 1024 * 1024) return setError(explain('the file is larger than 5 MB', language));
-    const bytes = Array.from(new Uint8Array(await picked.arrayBuffer()));
-    setFile({ name: picked.name, bytes });
-    setName(picked.name.replace(/\.[^.]+$/, ''));
-    await read(bytes, { notation, area, columns: null });
+    if (picked.size > MAX_BYTES) return setError(explain('the file is larger than 20 MB', language));
+    await start(picked.name, await base64(picked));
   };
-  const fields = FIELDS.filter((field) => modbus || field !== 'area');
+  const start = async (file: string, data: string) => {
+    setFile({ name: file, data });
+    setPreview(null);
+    setName(file.replace(/\.[^.]+$/, ''));
+    // 앞 파일의 주소 표기를 이 파일에 쓰면 주소가 밀린다
+    const fresh = { notation: '', columns: null, sheet: null, header: null } as const;
+    const first = await read(data, fresh);
+    const settings = first?.settings;
+    if (!settings) return;
+    // FieldMock 이 내보낸 파일이면 적힌 설정을 그대로 쓴다
+    setName(settings.name);
+    setNotation(settings.notation);
+    if (settings.family === family) return;
+    setChosen(null);
+    await read(data, { ...fresh, family: settings.family, notation: settings.notation });
+  };
+  const latest = useRef({ start, language });
+  useEffect(() => {
+    latest.current = { start, language };
+  });
+  // 앱에서는 끌어다 놓은 파일의 경로가 온다
+  useEffect(() => {
+    const watching = watchDrops(setOver, ([path]) => {
+      if (!path) return;
+      const { start, language } = latest.current;
+      readTable(path).then(({ name, data }) => start(name, data), (error) => setError(explain(error, language)));
+    });
+    return () => void watching.then((stop) => stop(), () => {});
+  }, []);
+  // 내보낸 파일에만 있는 열은 있을 때만 보인다
+  const fields = FIELDS.filter((field) => (field === 'area' ? modbus : !EXPORTED.has(field) || preview?.columns[field] !== undefined));
   const labels: Record<(typeof FIELDS)[number], string> = {
     address: t('주소', 'Address'),
     name: t('이름', 'Name'),
@@ -173,6 +247,10 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
     access: t('읽기/쓰기', 'Access'),
     order: t('순서', 'Order'),
     description: t('설명', 'Description'),
+    length: t('길이(바이트)', 'Length (bytes)'),
+    byte: t('바이트 위치', 'Byte position'),
+    bits: t('비트', 'Bits'),
+    value: t('값', 'Value'),
   };
   const points = preview?.points ?? [];
   const unique = (existing: Point[]) => {
@@ -184,8 +262,8 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
 
   return (
     <FormDialog
-      title={t('CSV 가져오기', 'Import CSV')}
-      description={t('엑셀 파일은 CSV 로 저장한 뒤 고르세요. 첫 줄은 열 이름이어야 합니다.', 'Save Excel files as CSV first. The first row must hold the column names.')}
+      title={t('파일에서 가져오기', 'Import from a file')}
+      description={t('엑셀이나 CSV 로 된 메모리 맵의 표를 읽습니다.', 'Reads the table of a memory map from an Excel or CSV file.')}
       className="sm:max-w-3xl"
       onClose={onClose}
       footer={
@@ -194,20 +272,30 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
             {t('취소', 'Cancel')}
           </Button>
           {target && (
-            <Button variant="outline" disabled={!points.length || familyOf(target) !== family} onClick={() => onAppend(unique(target.points))}>
+            <Button variant="outline" disabled={reading || !points.length || familyOf(target) !== family} onClick={() => onAppend(unique(target.points))}>
               {t('{0} 에 추가', 'Add to {0}', [target.name])}
             </Button>
           )}
           <Button
-            disabled={!points.length || !name.trim() || !protocol?.ready}
-            onClick={() => onCreate(emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon'), chosen ?? undefined).catch((error) => setError(explain(error, language)))}
+            disabled={reading || !points.length || !name.trim() || !protocol?.ready}
+            onClick={() => onCreate({ ...emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon'), ...(preview?.settings && { order: preview.settings.order, order16: preview.settings.order16, unmapped: preview.settings.unmapped }) }, chosen ?? undefined).catch((error) => setError(explain(error, language)))}
           >
             {t('항목 {0}개로 새 맵 만들기', 'Create a map with {0} points', [points.length])}
           </Button>
         </>
       }
     >
-        <input type="file" accept=".csv,.tsv,.txt" aria-label={t('CSV 파일', 'CSV file')} className="rounded-lg border border-dashed border-input bg-card p-3 text-[13px] text-muted-foreground file:me-3 file:h-7 file:rounded-md file:border file:border-solid file:border-input file:bg-background file:px-2.5 file:text-[13px] file:font-medium file:text-foreground" onChange={(event) => void choose(event.target.files?.[0])} />
+        <label
+          className={cn('flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-input bg-card px-4 py-3 text-[13px] outline-none hover:border-foreground/35 has-focus-visible:ring-2 has-focus-visible:ring-ring', over && 'border-primary bg-primary/8')}
+        >
+          <FileSpreadsheetIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{file?.name ?? t('파일을 고르거나 여기에 끌어다 놓으세요', 'Choose a file or drop it here')}</span>
+            <span className="block text-xs text-muted-foreground">{t('엑셀(xlsx, xls, ods)과 CSV, 20MB 까지', 'Excel (xlsx, xls, ods) and CSV, up to 20 MB')}</span>
+          </span>
+          {reading && <span className="text-xs text-muted-foreground" role="status">{t('읽는 중…', 'Reading…')}</span>}
+          <input type="file" className="sr-only" accept=".xlsx,.xlsm,.xlsb,.xls,.ods,.csv,.tsv,.txt" aria-label={t('가져올 파일', 'File to import')} onClick={(event) => (event.currentTarget.value = '')} onChange={(event) => void choose(event.target.files?.[0])} />
+        </label>
         {file && preview && (
           <>
             <div className="flex items-center gap-2 text-[13px]">
@@ -222,20 +310,27 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
                 autoFocus
                 value={protocol?.id ?? ''}
                 onChange={(next) => {
-                  setChosen(next.id);
-                  setFamily(next.family);
-                  if (next.ready) void read(file.bytes, { notation, area, columns: preview.columns, family: next.family });
+                  void read(file.data, { family: next.family }).then((done) => done && setChosen(next.id));
                 }}
               />
             )}
+            <div className="grid grid-cols-2 gap-3">
+              {preview.sheets.length > 1 && (
+                <Field label={t('시트', 'Sheet')}>
+                  <Select value={preview.sheet ?? ''} options={preview.sheets} onChange={(sheet) => void read(file.data, { sheet, header: null, columns: null })} />
+                </Field>
+              )}
+              <Field label={t('열 이름이 있는 행', 'Row with the column names')}>
+                <CommitInput className="h-9 w-full rounded-lg border border-input bg-field px-2.5 text-[13px]" inputMode="numeric" value={String(preview.header)} onCommit={(text) => (/^[1-9]\d{0,6}$/.test(text.trim()) ? void read(file.data, { header: Number(text), columns: null }) : false)} />
+              </Field>
+            </div>
             {modbus && (
             <div className="grid grid-cols-2 gap-3">
               <Field label={t('파일의 주소 표기', 'Address style in the file')} hint={addressColumn !== undefined ? t('첫 주소: {0}', 'First address: {0}', [preview.sample[0]?.[addressColumn] ?? '']) : undefined}>
                 <Select
                   value={notation}
                   onChange={(value) => {
-                    setNotation(value);
-                    void read(file.bytes, { notation: value, area, columns: preview.columns });
+                    void read(file.data, { notation: value });
                   }}
                   options={[{ value: '', label: t('규격서를 보고 고르세요', 'Check the datasheet and choose') }, ...NOTATIONS.map((value) => ({ value, label: notationName(value, t) }))]}
                 />
@@ -244,8 +339,7 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
                 <Select
                   value={area}
                   onChange={(value) => {
-                    setArea(value);
-                    void read(file.bytes, { notation, area: value, columns: preview.columns });
+                    void read(file.data, { area: value });
                   }}
                   options={AREAS}
                 />
@@ -259,7 +353,7 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
                     value={String(preview.columns[field] ?? '')}
                     onChange={(value) => {
                       const { [field]: _, ...rest } = preview.columns;
-                      void read(file.bytes, { notation, area, columns: value === '' ? rest : { ...rest, [field]: Number(value) } });
+                      void read(file.data, { columns: value === '' ? rest : { ...rest, [field]: Number(value) } });
                     }}
                     options={[{ value: '', label: t('없음', 'None') }, ...preview.headers.map((header, index) => ({ value: String(index), label: header || `${index + 1}` }))]}
                   />
@@ -267,7 +361,7 @@ function ImportCsv({ onClose, snapshot, onCreate, target, onAppend }: Common & {
               ))}
             </div>
             {(notation || !modbus) && (
-              <div className="max-h-52 overflow-auto rounded-lg border text-[13px]">
+              <div className="max-h-52 shrink-0 overflow-auto rounded-lg border text-[13px]">
                 <table className="w-full text-start">
                   <tbody>
                     {points.slice(0, 200).map((point, index) => (

@@ -1,6 +1,7 @@
 use fieldmock_core::Area;
 
 use crate::bank::Bank;
+use crate::fault::{Act, Want};
 
 pub const ILLEGAL_FUNCTION: u8 = 1;
 pub const ILLEGAL_ADDRESS: u8 = 2;
@@ -28,6 +29,23 @@ pub fn summary(pdu: &[u8]) -> String {
         (1..=4 | 15 | 16, Some(start), Some(count)) => format!("FC{function:02} @{start} ×{count}"),
         (5 | 6, Some(start), Some(value)) => format!("FC{function:02} @{start} = {value}"),
         _ => format!("FC{function:02}"),
+    }
+}
+
+/// 값을 다루는 요청인지
+pub fn want(pdu: &[u8]) -> Option<Want> {
+    match pdu.first()? {
+        1..=4 => Some(Want::Read),
+        5 | 6 | 15 | 16 => Some(Want::Write),
+        _ => None,
+    }
+}
+
+/// 거절하는 장애면 답을 정해 둔 예외 코드로 바꾼다
+pub fn refuse(act: Act, pdu: &[u8], answer: (Vec<u8>, Option<u8>)) -> (Vec<u8>, Option<u8>) {
+    match act {
+        Act::Refuse(code) => (vec![pdu.first().copied().unwrap_or(0) | 0x80, code], Some(code)),
+        _ => answer,
     }
 }
 

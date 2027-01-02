@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 
 use crate::bank::{Bank, Slot, TAGS};
 use crate::engine::Shared;
+use crate::fault::{Act, Kind, Want};
 use crate::frames::{Frame, hex};
 use crate::workspace::DeviceConfig;
 
@@ -250,6 +251,8 @@ pub struct Meta {
     pub order: &'static str,
     /// 판독 비교 방식: `wire` 는 내장 클라이언트로 실제 통신, `store` 는 값 저장소를 읽는 쪽 맵으로 해석
     pub verify: &'static str,
+    /// 재현할 수 있는 장애. 이 기기가 여는 곳에서 되는 것은 `faults` 함수가 고른다
+    pub faults: Vec<Kind>,
 }
 
 impl Meta {
@@ -271,6 +274,7 @@ impl Meta {
             examples: Vec::new(),
             order: "ABCD",
             verify: "store",
+            faults: Vec::new(),
         }
     }
 
@@ -346,6 +350,11 @@ impl Meta {
 
     pub fn verify(mut self, verify: &'static str) -> Self {
         self.verify = verify;
+        self
+    }
+
+    pub fn faults(mut self, faults: &[Kind]) -> Self {
+        self.faults = faults.to_vec();
         self
     }
 
@@ -499,6 +508,19 @@ pub fn list() -> Vec<Json> {
             out["shift"] = json!(shift);
             out
         })
+        .collect()
+}
+
+/// 이 기기에서 재현할 수 있는 장애. 접속이 없는 곳은 끊을 수 없다
+pub fn faults(device: &DeviceConfig) -> Vec<Kind> {
+    let Ok((protocol, meta)) = get(&device.protocol) else {
+        return Vec::new();
+    };
+    let connected = matches!(protocol.endpoint(device), Ok(Endpoint::Tcp(_) | Endpoint::Client(_)));
+    meta.faults
+        .iter()
+        .copied()
+        .filter(|kind| *kind != Kind::Close || connected)
         .collect()
 }
 
@@ -698,6 +720,8 @@ pub struct Record<'a> {
     pub problem: Option<&'static str>,
     /// 서버가 스스로 보낸 것, 받았다는 확인, 접속을 맺고 끊는 절차다. 기록에는 남기고 클라이언트의 요청으로 세지 않는다
     pub unasked: bool,
+    /// 이 요청에 일어난 장애
+    pub act: Act,
 }
 
 /// 서버 하나가 엔진을 보는 창. 복제해서 접속마다 들고 다닌다.
@@ -749,6 +773,38 @@ impl Context {
         self.with(|_| true, run)
     }
 
+    /// `want` 를 하려는 요청에 일어날 장애를 정한다
+    pub fn act(&self, pick: impl Fn(&DeviceConfig) -> bool, want: impl Into<Option<Want>>) -> Act {
+        let want = want.into();
+        self.with(pick, |_, bank| bank.fault.as_ref().map(|fault| fault.roll(want)))
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    /// `with` 와 같지만 기기에 걸린 장애를 겪는다. 거절하거나 끊을 요청은 빈 저장소가 받아 값을 바꾸지 않는다.
+    pub fn ask<R>(
+        &self,
+        pick: impl Fn(&DeviceConfig) -> bool,
+        want: impl Into<Option<Want>>,
+        run: impl FnOnce(&DeviceConfig, &mut Bank) -> R,
+    ) -> Option<(R, Act)> {
+        let want = want.into();
+        self.with(pick, |device, bank| {
+            let act = bank.fault.as_ref().map(|fault| fault.roll(want)).unwrap_or_default();
+            let done = if act.rejects() {
+                run(device, &mut bank.blank())
+            } else {
+                run(device, bank)
+            };
+            (done, act)
+        })
+    }
+
+    /// 스스로 값을 내보내는 기기가 지금 보내지 않아야 하는지
+    pub fn holds_back(&self) -> Act {
+        self.act(|_| true, Want::Read)
+    }
+
     pub fn log(&self, record: Record) {
         self.shared.state().frames.push(Frame {
             seq: 0,
@@ -759,10 +815,11 @@ impl Context {
             unit: record.unit,
             device: record.device,
             request: hex(record.request),
-            response: record.response.map(hex),
+            response: record.response.filter(|_| !record.act.mutes()).map(hex),
             summary: shorten(record.summary),
             exception: record.exception,
             problem: record.problem,
+            fault: record.act.kind(),
             unasked: record.unasked,
         });
     }

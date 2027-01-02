@@ -13,8 +13,10 @@ use axum::response::Response;
 use axum::serve::Listener;
 use tokio::io::DuplexStream;
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 use tokio::time::timeout;
 
+use crate::fault::{Act, Want};
 use crate::protocol::{Context, Record, Running, transport};
 
 const MAX_BODY: usize = 64 * 1024;
@@ -46,19 +48,22 @@ where
     let answer = Arc::new(answer);
     transport::listen(address, move |stream, peer| {
         let (ctx, answer) = (ctx.clone(), answer.clone());
-        let app = Router::new().fallback(move |request: Request| async move { handle(&ctx, peer, request, &*answer).await });
-        serve(stream, peer, app)
+        let cut = Arc::new(Notify::new());
+        let cutting = cut.clone();
+        let app = Router::new().fallback(move |request: Request| async move { handle(&ctx, peer, request, &*answer, &cutting).await });
+        serve(stream, peer, app, cut)
     })
     .await
 }
 
 /// axum 은 접속을 따로 떼어 돌리므로 멈출 수 없다. 그 앞에 파이프를 두면 이 태스크가 끝날 때 접속도 끝난다.
-async fn serve(mut stream: TcpStream, peer: SocketAddr, app: Router) -> Result<()> {
+async fn serve(mut stream: TcpStream, peer: SocketAddr, app: Router, cut: Arc<Notify>) -> Result<()> {
     let (mut near, far) = tokio::io::duplex(64 * 1024);
     let one = One(Some(far), peer);
     tokio::select! {
         copied = tokio::io::copy_bidirectional(&mut stream, &mut near) => copied.map(|_| ()),
         served = async { axum::serve(one, app).await } => served,
+        () = cut.notified() => Ok(()),
     }
 }
 
@@ -81,7 +86,7 @@ impl Listener for One {
     }
 }
 
-async fn handle(ctx: &Context, peer: SocketAddr, request: Request, answer: &(impl Fn(&Call) -> Reply + ?Sized)) -> Response {
+async fn handle(ctx: &Context, peer: SocketAddr, request: Request, answer: &(impl Fn(&Call) -> Reply + ?Sized), cut: &Notify) -> Response {
     let (head, body) = request.into_parts();
     let mut raw = format!("{} {} {:?}\r\n", head.method, head.uri, head.version).into_bytes();
     for (name, value) in &head.headers {
@@ -94,19 +99,29 @@ async fn handle(ctx: &Context, peer: SocketAddr, request: Request, answer: &(imp
         body: text.into(),
         allow: "",
     };
+    let want = if matches!(head.method, Method::GET | Method::HEAD) {
+        Want::Read
+    } else {
+        Want::Write
+    };
+    let act = ctx.act(|_| true, want);
     let reply = match (timeout(BODY_WITHIN, to_bytes(body, MAX_BODY)).await, decode(head.uri.path())) {
         (Err(_), _) => plain(408, "the request body did not arrive in time"),
         (Ok(Err(_)), _) => plain(413, "the request body is broken or larger than 64 KiB"),
         (_, None) => plain(400, "the path is not valid percent-encoded UTF-8"),
         (Ok(Ok(body)), Some(path)) => {
             raw.extend_from_slice(&body);
-            answer(&Call {
-                trusted: is_trusted(&head.uri, &head.headers),
-                method: head.method.clone(),
-                path,
-                query: head.uri.query().unwrap_or_default().into(),
-                body,
-            })
+            if act.rejects() {
+                plain(500, "the device has a fault")
+            } else {
+                answer(&Call {
+                    trusted: is_trusted(&head.uri, &head.headers),
+                    method: head.method.clone(),
+                    path,
+                    query: head.uri.query().unwrap_or_default().into(),
+                    body,
+                })
+            }
         }
     };
     let mut response = Response::builder()
@@ -127,8 +142,19 @@ async fn handle(ctx: &Context, peer: SocketAddr, request: Request, answer: &(imp
         request: &raw,
         response: Some(shown.as_bytes()),
         summary: format!("{} {} → {}", head.method, head.uri, reply.status),
+        act,
         ..Record::default()
     });
+    match act {
+        // 답을 기다리는 쪽이 접속을 끊으면 이 일도 함께 버려진다
+        Act::Silent => std::future::pending().await,
+        Act::Close => {
+            cut.notify_one();
+            std::future::pending().await
+        }
+        Act::Delay(wait) => tokio::time::sleep(wait).await,
+        Act::Pass | Act::Refuse(_) => {}
+    }
     response.body(Body::from(reply.body)).unwrap_or_default()
 }
 

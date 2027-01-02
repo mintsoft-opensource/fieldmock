@@ -5,6 +5,9 @@ pub fn parse(text: &str, notation: Notation) -> Result<(Option<Area>, u16), Stri
     let text = text.trim();
     let first = text.split(['-', '~', '–', ' ', ',']).find(|part| !part.is_empty()).unwrap_or("");
     let fail = || format!("cannot read address \"{text}\"");
+    if text.is_empty() {
+        return Err("the address is empty".into());
+    }
     if text.starts_with(['-', '–']) {
         return Err(fail());
     }

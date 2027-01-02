@@ -4,6 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::fault::Kind;
+
 const CAPACITY: usize = 5000;
 const MAX_CLIENTS: usize = 500;
 
@@ -23,6 +25,8 @@ pub struct Frame {
     pub exception: Option<u8>,
     /// 응답하지 않은 이유: unknownUnit | malformed
     pub problem: Option<&'static str>,
+    /// 일부러 낸 장애
+    pub fault: Option<Kind>,
     #[serde(skip)]
     pub unasked: bool,
 }

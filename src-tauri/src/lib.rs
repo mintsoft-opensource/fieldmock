@@ -8,6 +8,8 @@ mod family;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use fieldmock_engine::{Origin, Session, app_workspace, remember_app_workspace, sample};
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -161,6 +163,64 @@ async fn choose_files(handle: AppHandle) -> Result<Vec<PathBuf>, String> {
         .collect()
 }
 
+#[derive(Serialize)]
+struct Dropped {
+    name: String,
+    /// Base64
+    data: String,
+}
+
+/// 가져오기 창에 끌어다 놓은 표를 읽는다. 표가 아닌 파일은 열지 않는다
+#[tauri::command]
+async fn read_table(path: PathBuf) -> Result<Dropped, String> {
+    const KINDS: [&str; 8] = ["xlsx", "xlsm", "xlsb", "xls", "ods", "csv", "tsv", "txt"];
+    let kind = path
+        .extension()
+        .map(|kind| kind.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let file = tokio::fs::metadata(&path).await.map_err(|error| error.to_string())?;
+    if !KINDS.contains(&kind.as_str()) || !file.is_file() {
+        return Err("choose an Excel or CSV file".into());
+    }
+    if file.len() > fieldmock_engine::MAX_TABLE as u64 {
+        return Err("the file is larger than 20 MB".into());
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(|error| error.to_string())?;
+    Ok(Dropped {
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        data: BASE64.encode(bytes),
+    })
+}
+
+/// 내보낸 파일을 둘 곳을 묻고 저장한다. 취소하면 null 이다
+#[tauri::command]
+async fn save_file(handle: AppHandle, name: String, data: String) -> Result<Option<PathBuf>, String> {
+    let bytes = BASE64.decode(data).map_err(|error| error.to_string())?;
+    let kind = Path::new(&name)
+        .extension()
+        .map(|kind| kind.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let dialog = handle
+        .dialog()
+        .file()
+        .set_file_name(&name)
+        .add_filter(kind.to_uppercase(), &[kind.as_str()]);
+    dialog.save_file(move |file| {
+        let _ = send.send(file);
+    });
+    let Some(file) = receive.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let mut path = file.into_path().map_err(|error| error.to_string())?;
+    if path.extension().is_none() {
+        path.set_extension(&kind);
+    }
+    let saved = tokio::fs::write(&path, bytes).await;
+    saved.map_err(|error| format!("cannot save {}: {error}", path.display()))?;
+    Ok(Some(path))
+}
+
 /// 문서 폴더에 예시 작업 폴더를 만들어 열고 기기를 실행한다. 이미 있으면 그대로 연다.
 #[tauri::command]
 async fn open_sample(handle: AppHandle, app: State<'_, App>) -> Result<PathBuf, String> {
@@ -207,6 +267,8 @@ pub fn run() {
             app_info,
             choose_workspace,
             choose_files,
+            read_table,
+            save_file,
             open_sample,
             chat_open,
             chat_commands,
@@ -242,4 +304,23 @@ pub fn run() {
                 });
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_tables_are_read_for_the_import() {
+        let folder = std::env::temp_dir().join(format!("fieldmock-table-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("folder.csv")).unwrap();
+        std::fs::write(folder.join("map.CSV"), "Address,Name").unwrap();
+        std::fs::write(folder.join("key.pem"), "secret").unwrap();
+        let table = read_table(folder.join("map.CSV")).await.unwrap();
+        assert_eq!((table.name.as_str(), table.data.as_str()), ("map.CSV", "QWRkcmVzcyxOYW1l"));
+        for other in ["key.pem", "folder.csv", "missing.csv"] {
+            assert!(read_table(folder.join(other)).await.is_err(), "{other}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

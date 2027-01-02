@@ -5,6 +5,7 @@ use fieldmock_core::Point;
 use serde_json::{Value as Json, json};
 
 use crate::bank::{Bank, Fault, Slot};
+use crate::fault::Kind;
 use crate::protocol::mqtt::payload;
 use crate::protocol::{Context, Endpoint, Meta, Protocol, Starting, Support};
 
@@ -21,6 +22,7 @@ impl Protocol for Http {
             .tcp(80, 8080)
             .address("path that starts with /", &["/api/temperature", "/api/line1/speed"])
             .note("GET returns {\"path\", \"name\", \"value\", \"unit\"}, PUT and POST take a JSON value or {\"value\"}, GET on a parent path returns a list of every point below it. Writes need an IP address or localhost as the Host and are refused from other web sites. No TLS, no authentication")
+            .faults(&Kind::ALL)
             .ready()
     }
 
