@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Otevře seznam vydání v prohlížeči. Aplikace sama nic nekontroluje ani nestahuje.",
  "View releases": "Zobrazit vydání",
  "Licenses": "Licence",
- "View open source licenses": "Zobrazit licence open source"
+ "View open source licenses": "Zobrazit licence open source",
+ "Fix the problem": "Opravit problém"
 }

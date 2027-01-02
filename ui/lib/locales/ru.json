@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Открывает список выпусков в браузере. Приложение само ничего не проверяет и не скачивает.",
  "View releases": "Открыть выпуски",
  "Licenses": "Лицензии",
- "View open source licenses": "Открыть лицензии открытого ПО"
+ "View open source licenses": "Открыть лицензии открытого ПО",
+ "Fix the problem": "Исправить проблему"
 }

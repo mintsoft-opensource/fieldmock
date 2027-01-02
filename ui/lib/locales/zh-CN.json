@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "在浏览器中打开发布列表。应用不会自行检查或下载。",
  "View releases": "查看发布",
  "Licenses": "许可证",
- "View open source licenses": "查看开源许可证"
+ "View open source licenses": "查看开源许可证",
+ "Fix the problem": "修复问题"
 }

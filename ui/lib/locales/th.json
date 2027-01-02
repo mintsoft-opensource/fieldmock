@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "เปิดรายการรีลีสในเบราว์เซอร์ แอปจะไม่ตรวจสอบหรือดาวน์โหลดเอง",
  "View releases": "ดูรีลีส",
  "Licenses": "สัญญาอนุญาต",
- "View open source licenses": "ดูสัญญาอนุญาตโอเพนซอร์ส"
+ "View open source licenses": "ดูสัญญาอนุญาตโอเพนซอร์ส",
+ "Fix the problem": "แก้ปัญหา"
 }

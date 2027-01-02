@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Mở danh sách bản phát hành trong trình duyệt. Ứng dụng không tự kiểm tra hay tải về.",
  "View releases": "Xem bản phát hành",
  "Licenses": "Giấy phép",
- "View open source licenses": "Xem giấy phép mã nguồn mở"
+ "View open source licenses": "Xem giấy phép mã nguồn mở",
+ "Fix the problem": "Sửa vấn đề"
 }

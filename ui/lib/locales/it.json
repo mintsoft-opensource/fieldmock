@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Apre l'elenco delle versioni nel browser. L'app non controlla né scarica nulla da sola.",
  "View releases": "Vedi le versioni",
  "Licenses": "Licenze",
- "View open source licenses": "Vedi le licenze open source"
+ "View open source licenses": "Vedi le licenze open source",
+ "Fix the problem": "Correggi il problema"
 }

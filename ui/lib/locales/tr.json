@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Sürüm listesini tarayıcıda açar. Uygulama kendiliğinden denetlemez veya indirmez.",
  "View releases": "Sürümleri gör",
  "Licenses": "Lisanslar",
- "View open source licenses": "Açık kaynak lisanslarını gör"
+ "View open source licenses": "Açık kaynak lisanslarını gör",
+ "Fix the problem": "Sorunu düzelt"
 }

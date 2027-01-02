@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Öppnar listan över versioner i webbläsaren. Appen söker eller laddar inte ner något själv.",
  "View releases": "Visa versioner",
  "Licenses": "Licenser",
- "View open source licenses": "Visa licenser för öppen källkod"
+ "View open source licenses": "Visa licenser för öppen källkod",
+ "Fix the problem": "Åtgärda problemet"
 }

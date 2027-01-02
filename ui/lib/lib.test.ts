@@ -31,6 +31,12 @@ describe('editing', () => {
   it('adds a point right after the previous one', () => {
     expect(nextPoint([point({ type: 'float32', address: 4 })])).toMatchObject({ address: 6, type: 'float32', name: 'point' });
   });
+  it('puts a new point at a free address', () => {
+    const taken = [point(), point({ name: 'b', address: 1, type: 'float32' }), point({ name: 'c', address: 4 }), point({ name: 'd', area: 'input', address: 3 })];
+    expect(nextPoint(taken, taken[0])).toMatchObject({ area: 'holding', address: 3 });
+    expect(nextPoint(taken, taken[1])).toMatchObject({ address: 5, type: 'float32' });
+    expect(nextPoint([point(), point({ name: 'z', address: 65535 })])).toMatchObject({ address: 1 });
+  });
   it('drops settings that no longer fit the type', () => {
     expect(tidyPoint(point({ order: 'CDAB', scale: 0.1 }))).toEqual(point({ scale: 0.1 }));
     expect(tidyPoint(point({ area: 'coil', scale: 0.1, bits: [{ name: 'x', bit: 0 }] }))).toEqual(point({ area: 'coil', type: 'bool' }));

@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowDownNarrowWideIcon, ChevronDownIcon, ChevronUpIcon, ClipboardPasteIcon, CopyIcon, CopyPlusIcon, Grid3x3Icon, ListIcon, PanelRightIcon, PlusIcon, Redo2Icon, SaveIcon, SlidersHorizontalIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommitInput, Empty, Note, Select } from '@/components/common';
 import { areaName, Inspector, sourceText } from '@/components/Inspector';
 import { Sheet } from '@/components/Sheet';
@@ -15,7 +15,7 @@ import { type Clip, copyText, pasteText, recall, shortcut } from '@/lib/clip';
 import { change, type Draft, isBitArea, isDirty, isMultiWord, isNumeric, nextPoint, parsePaste, redo, sortPoints, tidyPoint, undo, uniqueName } from '@/lib/edit';
 import { findPoints } from '@/lib/find';
 import { composing } from '@/lib/keys';
-import { explain, issueText } from '@/lib/messages';
+import { explain, FIXES, issueName, issueText } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { duplicatePoints } from '@/lib/sheet';
 import type { Translate } from '@/lib/i18n';
@@ -48,6 +48,10 @@ export function Editor(props: {
   onDuplicate: () => void;
   onSave: (force: boolean) => void;
   onRevert: () => void;
+  /** 다른 화면에서 문제를 고치러 왔다 */
+  fixing: boolean;
+  onFixing: () => void;
+  onMapSettings: () => void;
   onDetach: () => void;
   say: (text: string) => void;
   fail: (error: unknown) => void;
@@ -180,6 +184,32 @@ export function Editor(props: {
     };
   }, [draft]);
   const issues = useMemo(() => (draft ? (checked?.issues ?? []) : details.issues), [draft, checked, details]);
+
+  const [all, setAll] = useState(false);
+  const fix = useRef<string[] | null>(null);
+  /** 문제가 있는 항목을 서랍에 열고 고칠 칸에 초점을 둔다. 항목이 아닌 맵의 문제는 맵 설정에서 고친다 */
+  const repair = (issue: Issue, at = issue.rows[0]) => {
+    if (at === undefined) return props.onMapSettings();
+    if (rows && !rows.includes(at)) clearSearch();
+    visit(at);
+    openDrawer(true);
+    fix.current = FIXES[issue.code] ?? [];
+  };
+  useEffect(() => {
+    if (!fix.current) return;
+    const fields = fix.current.map((name) => frame.current?.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-fix="${name}"] :is(input, select):enabled`));
+    fix.current = null;
+    const field = fields.find(Boolean);
+    field?.focus();
+    if (field instanceof HTMLInputElement) field.select();
+  });
+  const { fixing, onFixing } = props;
+  useEffect(() => {
+    // 편집 중인 맵은 검사가 끝나야 문제를 안다
+    if (!fixing || (draft && checked?.map !== draft.map)) return;
+    onFixing();
+    if (issues[0]) repair(issues[0]);
+  }, [fixing, draft, checked, issues]);
 
   const running = props.devices.filter((device) => device.running && device.config.map === details.map.id);
   const live = running.find((device) => device.config.id === source) ?? running[0];
@@ -464,17 +494,34 @@ export function Editor(props: {
         {issues.length > 0 && (
           <Note tone="error">
             {t('고치기 전에는 서버를 실행할 수 없습니다. ', 'Devices cannot run until this is fixed. ')}
-            {issues.slice(0, 3).map((issue, index) => (
-              <button key={index} className="me-2 text-start underline underline-offset-2" onClick={() => {
-                  const at = issue.rows[0];
-                  if (at === undefined) return;
-                  if (rows && !rows.includes(at)) clearSearch();
-                  visit(at);
-                }}>
-                {map.points[issue.rows[0] ?? -1]?.name} {issueText(issue, language)}
+            <ul className="mt-1 flex max-h-32 flex-col gap-0.5 overflow-y-auto">
+              {(all ? issues : issues.slice(0, 3)).map((issue, index) => (
+                <li key={index}>
+                  {issue.rows.length > 1 ? (
+                    <>
+                      {issueName(issue, language)}:{' '}
+                      {issue.rows.map((at, order) => (
+                        <Fragment key={at}>
+                          {order > 0 && ' · '}
+                          <button className={LINK} onClick={() => repair(issue, at)}>
+                            {map.points[at]?.name}
+                          </button>
+                        </Fragment>
+                      ))}
+                    </>
+                  ) : (
+                    <button className={LINK} onClick={() => repair(issue)}>
+                      {map.points[issue.rows[0] ?? -1]?.name} {issue.code === 'nameDuplicate' ? issueName(issue, language) : issueText(issue, language)}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {issues.length > 3 && !all && (
+              <button className={LINK} onClick={() => setAll(true)}>
+                {t('외 {0}개', 'and {0} more', [issues.length - 3])}
               </button>
-            ))}
-            {issues.length > 3 && t('외 {0}개', 'and {0} more', [issues.length - 3])}
+            )}
           </Note>
         )}
       </div>
@@ -572,6 +619,8 @@ export function Editor(props: {
     </div>
   );
 }
+
+const LINK = 'rounded-sm text-start font-medium underline underline-offset-2 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring';
 
 const Row = memo(function Row({
   index,

@@ -120,8 +120,29 @@ export function explain(error: unknown, language: Language): string {
   return translated ? text.replace(hit[0], translated) : text;
 }
 
+/** 어느 항목인지 빼고 무엇이 문제인지만 */
+export const issueName = (issue: Issue, language: Language): string => (language === 'ko' ? ISSUES[issue.code] : lookup(`issue:${issue.code}`, language)) || issue.message;
+
 export function issueText(issue: Issue, language: Language): string {
-  const text = language === 'ko' ? ISSUES[issue.code] : lookup(`issue:${issue.code}`, language);
-  if (!text) return issue.message;
-  return issue.detail ? `${text} (${issue.detail})` : text;
+  const text = issueName(issue, language);
+  return issue.detail && text !== issue.message ? `${text} (${issue.detail})` : text;
 }
+
+/** 문제마다 고칠 칸. 앞의 것이 없거나 잠겨 있으면 다음 것을 쓴다 */
+export const FIXES: Record<string, string[]> = {
+  order: ['order', 'type'],
+  nameEmpty: ['name'],
+  nameDuplicate: ['name'],
+  bitArea: ['type', 'area'],
+  addressRange: ['address'],
+  overlap: ['address'],
+  at: ['address'],
+  scale: ['scale', 'type'],
+  scaleType: ['scale', 'type'],
+  length: ['length'],
+  bitsType: ['type'],
+  bitsRange: ['bits'],
+  bitsOverlap: ['bits'],
+  source: ['value', 'source'],
+  sourceRange: ['value', 'source'],
+};

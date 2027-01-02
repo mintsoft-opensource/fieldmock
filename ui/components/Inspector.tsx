@@ -72,8 +72,8 @@ export function Inspector({
   const wide = isMultiWord(point.type);
   const ordered = memory && !['bool', 'int8', 'uint8'].includes(point.type);
   const kinds = point.type === 'string' ? (['fixed'] as const) : SOURCES;
-  const number = (label: string, value: number | undefined, commit: (value: number) => void) => (
-    <Field label={label}>
+  const number = (label: string, value: number | undefined, commit: (value: number) => void, fix?: string) => (
+    <Field label={label} fix={fix}>
       <CommitInput
         className="boxed digits"
         disabled={!editable}
@@ -90,10 +90,10 @@ export function Inspector({
     <section className="flex flex-col gap-4" aria-label={point.name}>
       {view && device && <LiveValue key={`${device.config.id}:${point.name}`} device={device.config.id} view={view} unit={point.unit} large fail={fail} />}
       <div className="grid grid-cols-2 gap-x-2.5 gap-y-3">
-        <Field label={t('이름', 'Name')} className="col-span-2">
+        <Field fix="name" label={t('이름', 'Name')} className="col-span-2">
           <CommitInput data-field="name" className="boxed" disabled={!editable} value={point.name} onCommit={(name) => onChange({ name: name.trim() })} />
         </Field>
-        <Field label={t('주소', 'Address')} className={cn(!area && 'col-span-2')}>
+        <Field fix="address" label={t('주소', 'Address')} className={cn(!area && 'col-span-2')}>
           <CommitInput
             className="boxed digits"
             aria-invalid={problem}
@@ -108,20 +108,20 @@ export function Inspector({
           />
         </Field>
         {area && (
-          <Field label={t('영역', 'Area')}>
+          <Field fix="area" label={t('영역', 'Area')}>
             <Select disabled={!editable} value={area} options={AREAS.map((area) => ({ value: area, label: areaName(area, t) }))} onChange={(area) => onChange({ area })} />
           </Field>
         )}
-        <Field label={t('타입', 'Type')}>
+        <Field fix="type" label={t('타입', 'Type')}>
           <Select disabled={!editable || isBitArea(point)} value={point.type} options={TYPES} onChange={(type) => onChange({ type })} />
         </Field>
         {ordered && (
-          <Field label={t('순서', 'Order')}>
+          <Field fix="order" label={t('순서', 'Order')}>
             <Select disabled={!editable} value={point.order ?? ''} options={[{ value: '' as const, label: `(${wide ? map.order : (map.order16 ?? 'AB')})` }, ...(wide ? ORDERS : ORDERS16).map((order: Order) => ({ value: order, label: order }))]} onChange={(order) => onChange({ order: order || undefined })} />
           </Field>
         )}
         {isNumeric(point.type) && (
-          <Field label={t('배율', 'Scale')}>
+          <Field fix="scale" label={t('배율', 'Scale')}>
             <CommitInput
               className="boxed digits"
               disabled={!editable}
@@ -151,7 +151,7 @@ export function Inspector({
             />
           </Field>
         ) : null}
-        {point.type === 'string' && number(t('바이트 길이', 'Bytes'), point.length, (length) => Number.isInteger(length) && length > 0 && length <= 250 && onChange({ length }))}
+        {point.type === 'string' && number(t('바이트 길이', 'Bytes'), point.length, (length) => Number.isInteger(length) && length > 0 && length <= 250 && onChange({ length }), 'length')}
         {memory && (point.type === 'int8' || point.type === 'uint8') && (
           <Field label={t('바이트 위치', 'Byte')}>
             <Select
@@ -168,7 +168,7 @@ export function Inspector({
         <Field label={t('설명', 'Description')} className="col-span-2">
           <CommitInput className="boxed" disabled={!editable} value={point.description ?? ''} onCommit={(description) => onChange({ description })} />
         </Field>
-        <Field label={t('값 생성', 'Generated value')} className="col-span-2">
+        <Field fix="source" label={t('값 생성', 'Generated value')} className="col-span-2">
           <Select
             disabled={!editable}
             value={source?.kind ?? ('none' as SourceKind | 'none')}
@@ -177,7 +177,7 @@ export function Inspector({
           />
         </Field>
         {source?.kind === 'fixed' && (
-          <Field label={t('값', 'Value')} className="col-span-2">
+          <Field fix="value" label={t('값', 'Value')} className="col-span-2">
             {point.type === 'bool' ? (
               <Select disabled={!editable} value={[true, 1, '1', 'true'].includes(source.value ?? false) ? 'true' : 'false'} options={['true', 'false']} onChange={(value) => setSource({ value: value === 'true' })} />
             ) : (
@@ -187,7 +187,7 @@ export function Inspector({
         )}
         {source && source.kind !== 'fixed' && (
           <>
-            {number(t('최소', 'Min'), source.min, (min) => setSource({ min }))}
+            {number(t('최소', 'Min'), source.min, (min) => setSource({ min }), 'value')}
             {number(t('최대', 'Max'), source.max, (max) => setSource({ max }))}
             {source.periodSec !== undefined && number(t('주기(초)', 'Period (s)'), source.periodSec, (periodSec) => setSource({ periodSec }))}
             {source.step !== undefined && number(t('변화량', 'Step'), source.step, (step) => setSource({ step }))}
@@ -284,7 +284,7 @@ function Bits({ bits, view, editable, onChange }: { bits: BitField[]; view: Poin
       .join(', ');
   const parse = (text: string) => Object.fromEntries(text.split(',').map((part) => part.split('=').map((side) => side.trim())).filter(([value, label]) => /^\d+$/.test(value ?? '') && label));
   return (
-    <div className="flex flex-col gap-1">
+    <div data-fix="bits" className="flex flex-col gap-1">
       {bits.map((bit, index) => (
         <div key={index} className="flex flex-wrap items-center gap-1.5 border-t pt-2 text-[13px]">
           <CommitInput aria-label={t('비트 이름', 'Bit name')} className="w-36 boxed" disabled={!editable} value={bit.name} onCommit={(name) => set(index, { name: name.trim() })} />

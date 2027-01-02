@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Membuka daftar rilis di browser. Aplikasi tidak memeriksa atau mengunduh sendiri.",
  "View releases": "Lihat rilis",
  "Licenses": "Lisensi",
- "View open source licenses": "Lihat lisensi open source"
+ "View open source licenses": "Lihat lisensi open source",
+ "Fix the problem": "Perbaiki masalah"
 }

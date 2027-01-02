@@ -48,6 +48,12 @@ export function App() {
   const [clis, setClis] = useState<AiCli[] | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
+  const [fixing, setFixing] = useState(false);
+  const endFixing = useCallback(() => setFixing(false), []);
+  const repair = () => {
+    setView('edit');
+    setFixing(true);
+  };
   const [question, setQuestion] = useState<Question | null>(null);
   const [protocols, setProtocols] = useState<Protocol[]>([]);
   const workspace = info?.workspace ?? null;
@@ -348,7 +354,7 @@ export function App() {
                   </span>
                 )}
                 {summary.issues > 0 && (
-                  <button className="flex items-center gap-1 rounded-sm text-xs font-medium text-destructive outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setView('edit')}>
+                  <button className="flex items-center gap-1 rounded-sm text-xs font-medium text-destructive outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={repair}>
                     <TriangleAlertIcon className="size-3" aria-hidden />
                     {t('문제 {0}개', '{0} problem(s)', [summary.issues])}
                   </button>
@@ -427,6 +433,9 @@ export function App() {
                   setDrafts(({ [current.map.id]: _, ...rest }) => rest);
                   void load(current.map.id);
                 }}
+                fixing={fixing}
+                onFixing={endFixing}
+                onMapSettings={() => setDialog('map')}
                 onDetach={() =>
                   current.resolved &&
                   void call('save_map', { map: current.resolved, expectedRev: current.rev })
@@ -457,13 +466,14 @@ export function App() {
                   ask={setQuestion}
                   fail={fail}
                   onSelect={setDevice}
+                  onFix={repair}
                   who={own.who}
                   total={snapshot?.frames ?? 0}
                 />
               )
             )}
             {/* 다른 화면을 다녀와도 보낸 명령과 응답이 남는다 */}
-            {current && <Clients key={workspace} own={own} server={server} devices={devices} clients={list} shown={view === 'clients'} total={snapshot?.frames ?? 0} start={summary && snapshot && <><StartHint map={summary} /><StartServer key={summary.id} map={summary} snapshot={snapshot} protocols={protocols} wanted={root ? preferred[root] : undefined} refresh={refresh} fail={fail} onSetup={() => setView('devices')} /></>} onAllow={allowWrites} />}
+            {current && <Clients key={workspace} own={own} server={server} devices={devices} clients={list} shown={view === 'clients'} total={snapshot?.frames ?? 0} start={summary && snapshot && <><StartHint map={summary} onFix={repair} /><StartServer key={summary.id} map={summary} snapshot={snapshot} protocols={protocols} wanted={root ? preferred[root] : undefined} refresh={refresh} fail={fail} onSetup={() => setView('devices')} /></>} onAllow={allowWrites} />}
           </div>
           <div className="h-4 shrink-0" />
           {/* 알릴 것이 있을 때만 떠서 화면이 밀리지 않는다 */}

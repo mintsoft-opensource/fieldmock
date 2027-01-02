@@ -52,7 +52,17 @@ export function uniqueName(points: Point[], base: string): string {
   for (let number = 2; ; number++) if (!taken.has(`${base}_${number}`)) return `${base}_${number}`;
 }
 
-/** 마지막 항목 바로 뒤 주소에 같은 타입의 새 항목을 만든다. */
+/** from 부터 size 칸이 모두 비어 있는 첫 주소. 뒤에 자리가 없으면 처음부터 찾는다 */
+function freeAddress(points: Point[], area: Point['area'], from: number, size: number): number {
+  const used = points.filter((point) => point.area === area).toSorted((a, b) => a.address - b.address);
+  const search = (start: number) => {
+    for (const point of used) if (point.address < start + size && start < point.address + words(point)) start = point.address + words(point);
+    return start + size <= 65536 ? start : null;
+  };
+  return search(from) ?? search(0) ?? Math.min(65535, from);
+}
+
+/** 고른 항목 뒤의 빈 주소에 같은 타입의 새 항목을 만든다. */
 export function nextPoint(points: Point[], after?: Point, modbus = true, example = ''): Point {
   const last = after ?? points.at(-1);
   // 다른 체계의 주소는 다음 자리를 알 수 없어 비워 두고 입력받는다. 첫 항목은 주소 예로 시작한다
@@ -61,7 +71,7 @@ export function nextPoint(points: Point[], after?: Point, modbus = true, example
   return tidyPoint({
     name: uniqueName(points, 'point'),
     area: last.area,
-    address: Math.min(65535, last.address + words(last)),
+    address: freeAddress(points, last.area, last.address + words(last), words(last)),
     type: last.type,
     length: last.length,
     access: last.access ?? 'rw',

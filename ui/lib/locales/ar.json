@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "يفتح قائمة الإصدارات في المتصفح. لا يتحقق التطبيق ولا ينزّل شيئًا من تلقاء نفسه.",
  "View releases": "عرض الإصدارات",
  "Licenses": "التراخيص",
- "View open source licenses": "عرض تراخيص المصدر المفتوح"
+ "View open source licenses": "عرض تراخيص المصدر المفتوح",
+ "Fix the problem": "إصلاح المشكلة"
 }

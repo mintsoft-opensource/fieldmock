@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "ब्राउज़र में रिलीज़ की सूची खोलता है। ऐप अपने आप जाँच या डाउनलोड नहीं करता।",
  "View releases": "रिलीज़ देखें",
  "Licenses": "लाइसेंस",
- "View open source licenses": "ओपन सोर्स लाइसेंस देखें"
+ "View open source licenses": "ओपन सोर्स लाइसेंस देखें",
+ "Fix the problem": "समस्या ठीक करें"
 }

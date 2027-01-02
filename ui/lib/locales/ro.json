@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Deschide lista de versiuni în browser. Aplicația nu verifică și nu descarcă nimic singură.",
  "View releases": "Vezi versiunile",
  "Licenses": "Licențe",
- "View open source licenses": "Vezi licențele open source"
+ "View open source licenses": "Vezi licențele open source",
+ "Fix the problem": "Remediază problema"
 }

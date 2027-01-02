@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "Megnyitja a kiadások listáját a böngészőben. Az alkalmazás magától nem ellenőriz és nem tölt le semmit.",
  "View releases": "Kiadások megtekintése",
  "Licenses": "Licencek",
- "View open source licenses": "Nyílt forráskódú licencek megtekintése"
+ "View open source licenses": "Nyílt forráskódú licencek megtekintése",
+ "Fix the problem": "Probléma javítása"
 }

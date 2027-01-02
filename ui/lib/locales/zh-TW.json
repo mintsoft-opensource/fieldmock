@@ -809,5 +809,6 @@
  "Opens the list of releases in the browser. The app does not check or download by itself.": "在瀏覽器開啟發行清單。應用程式不會自行檢查或下載。",
  "View releases": "檢視發行版本",
  "Licenses": "授權",
- "View open source licenses": "檢視開放原始碼授權"
+ "View open source licenses": "檢視開放原始碼授權",
+ "Fix the problem": "修正問題"
 }
