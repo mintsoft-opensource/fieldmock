@@ -1,8 +1,10 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-export type Language = 'ko' | 'en';
+import { detectLanguage, type Language, LANGUAGES, loadLanguage, type Translate, translate } from './i18n';
+
+export type { Language };
 export type Theme = 'system' | 'light' | 'dark';
 
 interface Value {
@@ -11,7 +13,7 @@ interface Value {
   setLanguage: (language: Language) => void;
   setTheme: (theme: Theme) => void;
   /** 한국어와 영어 문구를 나란히 적는다 */
-  t: (ko: string, en: string) => string;
+  t: Translate;
 }
 
 const Context = createContext<Value | null>(null);
@@ -23,18 +25,32 @@ export function usePreferences(): Value {
 }
 
 export function Preferences({ children }: { children: React.ReactNode }) {
-  const [language, setLanguage] = useState<Language>(
-    () => (localStorage.getItem('language') as Language | null) ?? (navigator.language.startsWith('ko') ? 'ko' : 'en'),
-  );
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('theme') as Theme | null) ?? 'system');
+  const [language, show] = useState<Language | null>(null);
+  // 번역을 다 읽은 뒤에 바꿔 두 언어가 섞여 보이지 않게 한다
+  const wanted = useRef<Language | null>(null);
+  const setLanguage = useCallback((next: Language) => {
+    wanted.current = next;
+    loadLanguage(next).then(
+      () => wanted.current === next && show(next),
+      () => show((now) => now ?? 'en'),
+    );
+  }, []);
+  useEffect(() => {
+    const saved = localStorage.getItem('language');
+    setLanguage(saved && saved in LANGUAGES ? (saved as Language) : detectLanguage(navigator.languages));
+  }, [setLanguage]);
+  // 예전 판은 고르지 않아도 'theme' 에 system 을 적었으므로 직접 고른 light 만 따른다
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('appearance') as Theme | null) ?? (localStorage.getItem('theme') === 'light' ? 'light' : 'dark'));
 
   useEffect(() => {
+    if (!language) return;
     localStorage.setItem('language', language);
     document.documentElement.lang = language;
+    document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
   }, [language]);
 
   useEffect(() => {
-    localStorage.setItem('theme', theme);
+    localStorage.setItem('appearance', theme);
     const media = matchMedia('(prefers-color-scheme: dark)');
     const apply = () => document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && media.matches));
     apply();
@@ -42,7 +58,8 @@ export function Preferences({ children }: { children: React.ReactNode }) {
     return () => media.removeEventListener('change', apply);
   }, [theme]);
 
-  const t = useCallback((ko: string, en: string) => (language === 'ko' ? ko : en), [language]);
-  const value = useMemo(() => ({ language, theme, setLanguage, setTheme, t }), [language, theme, t]);
+  const t = useCallback<Translate>((ko, en, values) => translate(language ?? 'en', ko, en, values), [language]);
+  const value = useMemo(() => language && ({ language, theme, setLanguage, setTheme, t }), [language, theme, setLanguage, t]);
+  if (!value) return null;
   return <Context value={value}>{children}</Context>;
 }

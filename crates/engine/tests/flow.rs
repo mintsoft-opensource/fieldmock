@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use fieldmock_core::Area;
 use fieldmock_engine::client::{Client, Failure};
+use fieldmock_engine::poll::Poll;
 use fieldmock_engine::{Engine, Origin, Session};
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
@@ -109,6 +110,47 @@ async fn unknown_unit_gets_silence_and_a_log_entry() {
     let frames = call(&engine, "get_frames", json!({})).await;
     assert_eq!(frames["frames"][0]["problem"], "unknownUnit");
     assert_eq!(frames["frames"][0]["unit"], 9);
+}
+
+#[tokio::test]
+async fn lists_the_clients_of_a_device() {
+    let port = free_port();
+    let (_dir, engine) = started(port).await;
+    let clients = async || {
+        call(&engine, "get_clients", json!({"id": "m1"})).await["clients"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert!(clients().await.is_empty());
+
+    // 요청하지 않고 접속만 해도 보인다
+    let idle = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut reader = client(port, 1);
+    reader.read(Area::Holding, 0, 1).await.unwrap();
+    reader.read(Area::Holding, 0, 1).await.unwrap();
+    let seen = clients().await;
+    let of = |peer: std::net::SocketAddr| seen.iter().find(|client| client["peer"] == peer.to_string()).unwrap().clone();
+    let (quiet, busy) = (of(idle.local_addr().unwrap()), of(reader.local().unwrap().parse().unwrap()));
+    assert_eq!(
+        (&quiet["connected"], &quiet["requests"], &quiet["last"]),
+        (&json!(true), &json!(0), &Json::Null)
+    );
+    assert_eq!((&busy["connected"], &busy["requests"]), (&json!(true), &json!(2)));
+
+    // 끊으면 요청한 적이 있는 쪽만 남는다
+    drop((idle, reader));
+    for _ in 0..50 {
+        if clients().await.iter().all(|client| client["connected"] == false) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let left = clients().await;
+    assert_eq!(
+        (left.len(), &left[0]["connected"], &left[0]["requests"]),
+        (1, &json!(false), &json!(2))
+    );
 }
 
 #[tokio::test]
@@ -420,4 +462,108 @@ async fn big_integers_survive_a_javascript_round_trip() {
     let again = call(&engine, "save_map", json!({"map": saved["map"]})).await;
     assert_eq!((&again["issues"], &again["map"]), (&json!([]), &saved["map"]));
     assert!(engine.call("delete_map", json!({"id": "../workspace"}), Origin::App).await.is_err());
+}
+
+#[tokio::test]
+async fn poll_writes_only_what_the_map_allows() {
+    let port = free_port();
+    let (dir, engine) = started(port).await;
+    let map = json!({"id": "meter", "name": "Meter", "order": "CDAB", "points": [
+        {"name": "relay", "area": "coil", "address": 0, "type": "bool"},
+        {"name": "limit", "area": "holding", "address": 0, "type": "int16", "scale": 0.1},
+        {"name": "target", "area": "holding", "address": 2, "type": "float32", "source": {"kind": "sine", "min": 0, "max": 9, "periodSec": 3}},
+        {"name": "high", "area": "holding", "address": 5, "type": "uint8", "byte": "high"},
+        {"name": "low", "area": "holding", "address": 5, "type": "uint8", "byte": "low"},
+        {"name": "locked", "area": "holding", "address": 6, "type": "uint16", "access": "r"}
+    ]});
+    call(&engine, "save_map", json!({"map": map})).await;
+    let mut poll = Poll::open(dir.path(), "m1", None).unwrap();
+    for (name, text, sent) in [
+        ("relay", "on", vec![5, 0, 0, 0xff, 0]),
+        ("limit", "-12.3", vec![6, 0, 0, 0xff, 0x85]),
+        ("target", "1.5", vec![16, 0, 2, 0, 2, 4, 0, 0, 0x3f, 0xc0]),
+        ("high", "7", vec![6, 0, 5, 7, 0]),
+        ("low", "9", vec![6, 0, 5, 7, 9]),
+    ] {
+        let index = poll.find(name).unwrap();
+        let raw = poll.encode(index, text).unwrap();
+        let written = poll.write(index, raw).await.unwrap().value;
+        assert_eq!(poll.frames.last().unwrap().0[7..], sent, "{name}");
+        assert_eq!(poll.read(index).await.unwrap().value, written, "{name}");
+    }
+    let high = poll.find("high").unwrap();
+    assert_eq!(poll.read(high).await.unwrap().value.to_string(), "7");
+    assert!(poll.encode(high, "256").is_err());
+
+    let locked = poll.find("locked").unwrap();
+    assert!(!poll.writable(&poll.points()[locked]));
+    assert!(matches!(poll.write(locked, vec![1]).await, Err(Failure::Exception(2))));
+}
+
+#[tokio::test]
+async fn poll_reads_points_over_the_port_without_owning_the_folder() {
+    let port = free_port();
+    let (dir, engine) = started(port).await;
+    let mut poll = Poll::open(dir.path(), "m1", None).unwrap();
+    assert_eq!(poll.points().len(), 4);
+    assert_eq!(
+        (poll.find("current"), poll.find("1"), poll.find("nothing"), poll.find("0x")),
+        (Some(1), Some(0), None, None)
+    );
+    let reading = poll.read(0).await.unwrap();
+    assert_eq!((reading.raw, reading.value.to_string()), (vec![2201], "220.1".to_string()));
+    assert_eq!(poll.frames[0].0, [0, 1, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1]);
+    assert_eq!(poll.frames[0].1, [0, 1, 0, 0, 0, 5, 1, 3, 2, 0x08, 0x99]);
+    assert_eq!(poll.read(1).await.unwrap().value.to_string(), "12.4");
+    let frames = call(&engine, "get_frames", json!({"device": "m1"})).await;
+    assert_eq!(frames["frames"].as_array().unwrap().len(), 2);
+
+    call(&engine, "stop_device", json!({"id": "m1"})).await;
+    assert!(matches!(poll.read(0).await, Err(Failure::Io(_) | Failure::Timeout)));
+    call(&engine, "start_device", json!({"id": "m1"})).await;
+    assert!(poll.read(0).await.is_ok());
+
+    let mut map = call(&engine, "get_map", json!({"id": poll.device.map})).await["map"].clone();
+    map["points"][0]["name"] = json!("renamed");
+    call(&engine, "save_map", json!({"map": map})).await;
+    poll.reload(dir.path()).unwrap();
+    assert_eq!((poll.find("renamed"), poll.points().len()), (Some(0), 4));
+    assert!(Poll::open(dir.path(), "m2", None).is_err());
+}
+
+#[tokio::test]
+async fn poll_speaks_rtu_over_tcp() {
+    let port = free_port();
+    let (dir, engine) = started(port).await;
+    let map = call(&engine, "snapshot", json!({})).await["devices"][0]["config"]["map"].clone();
+    let device = json!({"id": "rtu", "name": "RTU", "map": map, "port": free_port(), "unitId": 3, "protocol": "modbus-rtu"});
+    call(&engine, "save_device", json!({"create": true, "device": device})).await;
+    call(&engine, "start_device", json!({"id": "rtu"})).await;
+    let mut poll = Poll::open(dir.path(), "rtu", None).unwrap();
+    assert_eq!(poll.read(0).await.unwrap().value.to_string(), "220.1");
+    assert_eq!(poll.frames[0].0[..6], [3, 3, 0, 0, 0, 1]);
+    assert_eq!(poll.frames[0].1[..5], [3, 3, 2, 0x08, 0x99]);
+    assert!(Poll::open(dir.path(), "rtu", Some("/dev/none")).is_err());
+}
+
+/// 화면은 새 맵의 첫 항목을 첫 주소 예와 uint16 으로 만든다
+#[tokio::test]
+async fn the_first_example_of_every_protocol_fits_a_new_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    let list = engine.call("protocols", json!({}), Origin::App).await.unwrap();
+    let mut seen = 0;
+    for protocol in list["protocols"].as_array().unwrap() {
+        let Some(at) = protocol["examples"][0]
+            .as_str()
+            .filter(|_| protocol["ready"] == true && protocol["family"] != "modbus")
+        else {
+            continue;
+        };
+        let map = json!({"id": "m", "name": "m", "family": protocol["family"], "points": [{"name": "point", "at": at, "type": "uint16"}]});
+        let checked = engine.call("check_map", json!({"map": map}), Origin::App).await.unwrap();
+        assert_eq!(checked["issues"], json!([]), "{}", protocol["id"]);
+        seen += 1;
+    }
+    assert!(seen > 20);
 }

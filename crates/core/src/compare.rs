@@ -51,12 +51,16 @@ pub fn differences(reader: &Map, read: &Point, device: &Map, real: &Point) -> Ve
             causes.push(Cause { kind, reader, device });
         }
     };
-    check(
-        "area",
-        format!("{:?}", read.area).to_lowercase(),
-        format!("{:?}", real.area).to_lowercase(),
-    );
-    check("address", read.address.to_string(), real.address.to_string());
+    if read.at.is_empty() && real.at.is_empty() {
+        check(
+            "area",
+            format!("{:?}", read.area).to_lowercase(),
+            format!("{:?}", real.area).to_lowercase(),
+        );
+        check("address", read.address.to_string(), real.address.to_string());
+    } else {
+        check("address", read.at.trim().to_string(), real.at.trim().to_string());
+    }
     check("type", type_name(read.data_type), type_name(real.data_type));
     let ordered = |point: &Point| point.data_type != crate::DataType::Bool && point.data_type.bytes() != 1;
     if ordered(read) && ordered(real) && read.data_type.is_multi_word() == real.data_type.is_multi_word() {
@@ -102,10 +106,15 @@ pub fn guess(device: &Map, point: &Point, actual: &Value, registers: impl Fn(usi
             for power in [0, -1, 1, -2, 2, -3, 3] {
                 let mut causes = Vec::new();
                 if shift != 0 {
+                    let (reader, device) = if point.at.is_empty() {
+                        ((address as i64 + shift).to_string(), address.to_string())
+                    } else {
+                        (format!("{} {shift:+}", point.at), point.at.clone())
+                    };
                     causes.push(Cause {
                         kind: "address",
-                        reader: (address as i64 + shift).to_string(),
-                        device: address.to_string(),
+                        reader,
+                        device,
                     });
                 }
                 if order != real_order {

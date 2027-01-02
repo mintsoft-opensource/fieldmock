@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use fieldmock_core::compare::differences;
 use fieldmock_core::import::{self, Options};
-use fieldmock_core::validate::{Issue, validate};
-use fieldmock_core::variant::{Op, apply, combine, variant_id};
+use fieldmock_core::variant::{Op, apply_with, combine_with, variant_id};
 use fieldmock_core::{Map, MapDoc, Value, Variant, valid_id};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -15,7 +14,8 @@ use tokio::task::JoinHandle;
 
 use crate::bank::Bank;
 use crate::frames::FrameLog;
-use crate::net::Listener;
+use crate::protocol::transport::connections;
+use crate::protocol::{self, Context, Endpoint, Key, Running, check};
 use crate::workspace::{DeviceConfig, Entry, Files, Stamp};
 
 const TICK: Duration = Duration::from_millis(250);
@@ -57,14 +57,6 @@ pub struct State {
 }
 
 impl State {
-    pub fn bank_at(&mut self, listener: SocketAddr, unit: u8) -> Option<(String, &mut Bank)> {
-        let device = self
-            .devices
-            .iter()
-            .find(|device| device.unit_id == unit && device.address() == listener && self.banks.contains_key(&device.id))?;
-        Some((device.id.clone(), self.banks.get_mut(&device.id)?))
-    }
-
     pub fn device(&self, id: &str) -> Result<&DeviceConfig, String> {
         self.devices
             .iter()
@@ -97,13 +89,13 @@ impl State {
         Ok(Map {
             id: variant.id.clone(),
             name: variant.name.clone(),
-            ..apply(&base, &variant.ops)?
+            ..apply_with(&base, &variant.ops, &|at, by| protocol::shift(&base.family, at, by))?
         })
     }
 
     pub fn runnable(&self, id: &str) -> Result<Map, String> {
         let map = self.resolve(id)?;
-        match validate(&map).as_slice() {
+        match check(&map).as_slice() {
             [] => Ok(map),
             [first, ..] => Err(format!("map {id}: {}", first.message)),
         }
@@ -177,7 +169,12 @@ impl State {
             Ok(devices) => {
                 self.devices_error = None;
                 let same = |old: &DeviceConfig, new: &DeviceConfig| {
-                    new.id == old.id && new.address() == old.address() && new.unit_id == old.unit_id
+                    let (old, new) = (old.clone(), new.clone());
+                    old == DeviceConfig {
+                        name: old.name.clone(),
+                        map: old.map.clone(),
+                        ..new
+                    }
                 };
                 self.banks.retain(|id, _| {
                     self.devices
@@ -209,10 +206,12 @@ fn free_id(devices: &[DeviceConfig], base: &str) -> String {
     }
 }
 
+type Servers = HashMap<Key, Running>;
+
 pub struct Engine {
     pub(crate) shared: Arc<Shared>,
     /// 시작·정지를 한 번에 하나씩 처리한다
-    net: Arc<tokio::sync::Mutex<HashMap<SocketAddr, Listener>>>,
+    net: Arc<tokio::sync::Mutex<Servers>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -250,10 +249,40 @@ struct Variants {
     preview: bool,
 }
 
+/// 변형에서 가장 많이 달라진 항목. 화면이 'D100 → D101' 처럼 보여 준다.
+/// 도구는 이 컴퓨터 밖에 닿는 기기를 만들 수 없다
+fn allowed(device: &DeviceConfig, origin: Origin) -> Result<(), String> {
+    if origin != Origin::Tool {
+        return Ok(());
+    }
+    if !device.host.is_loopback() {
+        return Err("only the FieldMock app can open a device to the network. Ask the user to change it in the device settings".into());
+    }
+    if !protocol::seat(device)?.key.endpoint.is_local() {
+        return Err(
+            "only the FieldMock app can attach a device to a serial port, a network interface or another computer. Ask the user to add it in the app"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn example(base: &Map, variant: &Map) -> Option<Json> {
+    let changed = base
+        .points
+        .iter()
+        .rev()
+        .filter_map(|point| Some((point, differences(base, point, variant, variant.point(&point.name)?))));
+    let (point, causes) = changed.max_by_key(|(_, causes)| causes.len())?;
+    (!causes.is_empty()).then(|| json!({"point": point.name, "causes": causes}))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct VariantDevices {
     port: u16,
+    #[serde(default)]
+    protocol: Option<String>,
     #[serde(default)]
     first_unit: Option<u8>,
     #[serde(default)]
@@ -263,7 +292,7 @@ struct VariantDevices {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveDevice {
-    device: DeviceConfig,
+    device: Json,
     #[serde(default)]
     create: bool,
 }
@@ -342,12 +371,15 @@ impl Engine {
     pub async fn call(&self, method: &str, value: Json, origin: Origin) -> Result<Json, String> {
         match method {
             "snapshot" => Ok(self.snapshot()),
+            "sample_maps" => Ok(json!({"maps": crate::sample::maps()?})),
+            "list_serial_ports" => Ok(json!({"ports": crate::serial::list()})),
+            "protocols" => Ok(json!({"protocols": protocol::list()})),
             "get_map" => self.get_map(&params::<ById>(value)?.id),
             "check_map" => self.check_map(value),
             "save_map" => self.save_map(params(value)?, origin),
             "delete_map" => self.delete_map(&params::<ById>(value)?.id, origin),
             "set_dirty" => self.set_dirty(value, origin),
-            "create_variants" => self.create_variants(params(value)?).await,
+            "create_variants" => self.create_variants(params(value)?, origin).await,
             "import_csv" => import_csv(value),
             "save_device" => self.save_device(params(value)?, origin).await,
             "delete_device" => self.delete_device(&params::<ById>(value)?.id, origin).await,
@@ -366,6 +398,7 @@ impl Engine {
                 let Frames { after, limit, device } = params(value)?;
                 Ok(json!({"frames": self.shared.state().frames.after(after, limit.unwrap_or(100).min(1000), device.as_deref())}))
             }
+            "get_clients" => self.clients(&params::<ById>(value)?.id),
             "clear_frames" => {
                 self.shared.state().frames.clear();
                 Ok(Json::Null)
@@ -374,14 +407,25 @@ impl Engine {
         }
     }
 
+    /// 기기에 접속했거나 요청을 보낸 상대
+    fn clients(&self, id: &str) -> Result<Json, String> {
+        let state = self.shared.state();
+        let endpoint = protocol::seat(state.device(id)?)?.key.endpoint;
+        let open = match endpoint {
+            Endpoint::Tcp(address) => Some(connections(address)),
+            _ => None,
+        };
+        Ok(json!({"clients": state.frames.clients(&endpoint.to_string(), id, open)}))
+    }
+
     fn snapshot(&self) -> Json {
         let state = self.shared.state();
         let maps = state.maps.iter().map(|(id, entry)| {
-            let (points, issues, error) = match state.resolve(id) {
-                Ok(map) => (map.points.len(), validate(&map).len(), None),
-                Err(error) => (0, 0, Some(error)),
+            let (family, points, issues, error) = match state.resolve(id) {
+                Ok(map) => (Some(map.family.clone()), map.points.len(), check(&map).len(), None),
+                Err(error) => (None, 0, 0, Some(error)),
             };
-            json!({"id": id, "name": entry.doc.name(), "base": entry.doc.base(), "rev": entry.rev, "points": points, "issues": issues, "error": error})
+            json!({"id": id, "family": family, "name": entry.doc.name(), "base": entry.doc.base(), "rev": entry.rev, "points": points, "issues": issues, "error": error})
         });
         let devices = state.devices.iter().map(|device| {
             let bank = state.banks.get(&device.id);
@@ -493,7 +537,7 @@ impl Engine {
         Ok(Json::Null)
     }
 
-    async fn create_variants(&self, request: Variants) -> Result<Json, String> {
+    async fn create_variants(&self, request: Variants, origin: Origin) -> Result<Json, String> {
         let mut created = Vec::new();
         let mut to_start = Vec::new();
         {
@@ -502,15 +546,34 @@ impl Engine {
                 state.sync();
             }
             let base = state.resolve(&request.base)?;
-            let combos = combine(&base, &request.axes)?;
+            let combos = combine_with(&base, &request.axes, &|at, by| protocol::shift(&base.family, at, by))?;
+            let wanted_protocol = match request.devices.as_ref().map(|devices| devices.protocol.as_deref()) {
+                Some(Some(id)) => Some(protocol::get(id)?.1),
+                Some(None) => Some(
+                    protocol::family(&base.family)
+                        .ok_or_else(|| format!("no protocol uses {} addresses", base.family))?
+                        .1,
+                ),
+                None => None,
+            };
+            if let Some(meta) = wanted_protocol
+                && meta.family != base.family
+            {
+                return Err(wrong_family(&base, meta));
+            }
+            let (first_unit, last_unit) = wanted_protocol
+                .and_then(|meta| meta.unit.as_ref())
+                .map_or((1, 247), |unit| (unit.min.max(1), unit.max.min(247)));
             let mut devices = state.devices.clone();
-            let mut unit = request.devices.as_ref().and_then(|devices| devices.first_unit).unwrap_or(1);
-            let mut docs = Vec::new();
+            let mut unit = request
+                .devices
+                .as_ref()
+                .and_then(|devices| devices.first_unit)
+                .unwrap_or(first_unit);
+            let mut docs: Vec<(MapDoc, bool)> = Vec::new();
             for combo in combos {
                 let id = variant_id(&request.base, &combo.label, |id| {
-                    state.maps.contains_key(id)
-                        || state.files.map_exists(id)
-                        || docs.iter().any(|(doc, _): &(MapDoc, Vec<Issue>)| doc.id() == id)
+                    state.maps.contains_key(id) || state.files.map_exists(id) || docs.iter().any(|(doc, _)| doc.id() == id)
                 });
                 let name = format!("{} {}", base.name, combo.label);
                 let doc = MapDoc::Variant(Variant {
@@ -520,31 +583,44 @@ impl Engine {
                     base: request.base.clone(),
                     ops: combo.ops,
                 });
-                let (issues, error) = match state.resolve_doc(&doc, &mut vec![id.clone()]) {
-                    Ok(map) => (validate(&map), None),
-                    Err(error) => (Vec::new(), Some(error)),
+                let (issues, error, example) = match state.resolve_doc(&doc, &mut vec![id.clone()]) {
+                    Ok(map) => (check(&map), None, example(&base, &map)),
+                    Err(error) => (Vec::new(), Some(error), None),
                 };
                 let mut device = None;
                 if let Some(wanted) = &request.devices
                     && issues.is_empty()
                     && error.is_none()
                 {
-                    let used = |unit: u8| devices.iter().any(|device| device.port == wanted.port && device.unit_id == unit);
-                    while used(unit) {
-                        unit = unit
-                            .checked_add(1)
-                            .filter(|unit| *unit <= 247)
-                            .ok_or("there are not enough free unit ids on this port")?;
+                    let meta = wanted_protocol.expect("set with the devices");
+                    // 포트를 함께 쓰는 프로토콜은 국번을, 아니면 포트를 올려 가며 자리를 찾는다
+                    let mut port = wanted.port;
+                    if meta.unit.is_some() {
+                        let used = |unit: u8| devices.iter().any(|device| device.port == port && device.unit_id == unit);
+                        while used(unit) {
+                            unit = unit
+                                .checked_add(1)
+                                .filter(|unit| *unit <= last_unit)
+                                .ok_or("there are not enough free unit ids on this port")?;
+                        }
+                    } else {
+                        while devices.iter().any(|device| device.port == port) {
+                            port = port.checked_add(1).ok_or("there are not enough free ports")?;
+                        }
                     }
                     let config: DeviceConfig = params(json!({
-                        "id": free_id(&devices, &id), "name": name, "map": id, "port": wanted.port, "unitId": unit,
-                        "host": devices.iter().find(|device| device.port == wanted.port).map_or("127.0.0.1".into(), |device| device.host.to_string()),
+                        "id": free_id(&devices, &id), "name": name, "map": id, "protocol": meta.id, "port": port, "unitId": unit,
+                        "host": devices.iter().find(|device| device.port == port).map_or("127.0.0.1".into(), |device| device.host.to_string()),
                     }))?;
+                    protocol::check_options(&config)?;
+                    allowed(&config, origin)?;
                     device = Some(config.clone());
                     devices.push(config);
                 }
-                created.push(json!({"id": id, "label": combo.label, "issues": issues, "error": error, "device": device}));
-                docs.push((doc, issues));
+                created.push(
+                    json!({"id": id, "label": combo.label, "issues": issues, "error": error.clone(), "device": device, "example": example}),
+                );
+                docs.push((doc, error.is_some()));
             }
             if devices.len() > MAX_DEVICES {
                 return Err(format!("a workspace holds up to {MAX_DEVICES} devices"));
@@ -558,7 +634,8 @@ impl Engine {
                 }
                 state.store_devices(devices)?;
             }
-            for (doc, _) in docs {
+            // 풀 수 없는 변형은 이유만 알리고 파일로 남기지 않는다
+            for (doc, _) in docs.into_iter().filter(|(_, broken)| !broken) {
                 let entry = state.files.save_map(&doc)?;
                 let path = state.files.map_path(doc.id());
                 state.wrote(path);
@@ -575,19 +652,33 @@ impl Engine {
     }
 
     async fn save_device(&self, request: SaveDevice, origin: Origin) -> Result<Json, String> {
-        let mut device = request.device;
+        let mut raw = request.device;
+        // 포트를 적지 않은 새 기기는 프로토콜의 기본 포트를 쓴다
+        if raw.get("port").is_none()
+            && let Some(port) = protocol::get(raw["protocol"].as_str().unwrap_or(protocol::DEFAULT))
+                .ok()
+                .and_then(|(_, meta)| meta.default_port)
+        {
+            raw["port"] = json!(port);
+        }
+        let mut device: DeviceConfig = params(raw)?;
         device.name = device.name.trim().to_string();
         if !valid_id(&device.id) || device.name.is_empty() || device.port == 0 {
             return Err("a device needs a lowercase id, a name and a port".into());
         }
-        if origin == Origin::Tool && !device.host.is_loopback() {
-            return Err("only the FieldMock app can open a device to the network. Ask the user to change it in the device settings".into());
-        }
+        let (_, meta) = protocol::get(&device.protocol)?;
+        protocol::check_options(&device)?;
+        allowed(&device, origin)?;
         let restart: Vec<String> = {
             let mut state = self.shared.state();
             state.sync();
             if !state.maps.contains_key(&device.map) {
                 return Err(format!("no map with id {}", device.map));
+            }
+            if let Ok(map) = state.resolve(&device.map)
+                && map.family != meta.family
+            {
+                return Err(wrong_family(&map, meta));
             }
             let mut devices = state.devices.clone();
             if request.create {
@@ -613,11 +704,20 @@ impl Engine {
                     other.host = device.host;
                 }
             }
-            for (index, one) in devices.iter().enumerate().filter(|(_, one)| one.port == device.port) {
-                let clash = |other: &&DeviceConfig| other.unit_id == one.unit_id && other.address() == one.address();
-                if let Some(other) = devices[..index].iter().find(clash) {
-                    let other = if other.id == device.id { one } else { other };
-                    return Err(format!("{} already uses unit {} on port {}", other.name, one.unit_id, one.port));
+            // 읽을 수 없는 설정의 다른 기기는 시작할 때 이유를 말한다
+            let seats: Vec<_> = devices.iter().map(|one| protocol::seat(one).ok()).collect();
+            let mine = protocol::seat(&device)?;
+            for (index, one) in devices.iter().enumerate() {
+                let Some(seat) = &seats[index] else { continue };
+                if seat.key.endpoint != mine.key.endpoint {
+                    continue;
+                }
+                for (other, other_seat) in devices[..index].iter().zip(&seats) {
+                    let Some(other_seat) = other_seat else { continue };
+                    let (first, second) = if other.id == device.id { (one, other) } else { (other, one) };
+                    if let Some(error) = other_seat.clash(seat, &first.name, second) {
+                        return Err(error);
+                    }
                 }
             }
             if state.banks.contains_key(&device.id) {
@@ -667,38 +767,50 @@ impl Engine {
         result
     }
 
-    async fn start_locked(&self, id: &str, net: &mut HashMap<SocketAddr, Listener>) -> Result<(), String> {
-        let (address, map, frozen) = {
-            let state = self.shared.state();
+    async fn start_locked(&self, id: &str, net: &mut Servers) -> Result<(), String> {
+        let (key, starter) = {
+            let mut state = self.shared.state();
             let device = state.device(id)?;
             if state.banks.contains_key(id) {
                 return Ok(());
             }
-            let clash = state.devices.iter().find(|other| {
-                other.id != id
-                    && other.unit_id == device.unit_id
-                    && other.address() == device.address()
-                    && state.banks.contains_key(&other.id)
-            });
-            if let Some(other) = clash {
-                return Err(format!(
-                    "{} already uses unit {} on port {}",
-                    other.name, device.unit_id, device.port
-                ));
+            let (starter, meta) = protocol::get(&device.protocol)?;
+            protocol::check_options(device)?;
+            let seat = protocol::seat(device)?;
+            let running = |other: &&DeviceConfig| other.id != id && state.banks.contains_key(&other.id);
+            for other in state.devices.iter().filter(running) {
+                if let Some(error) = protocol::seat(other).ok().and_then(|taken| taken.clash(&seat, &other.name, device)) {
+                    return Err(error);
+                }
             }
-            let mixed = |other: &&DeviceConfig| state.banks.contains_key(&other.id) && other.mixes_with(device);
+            let listens = matches!(seat.key.endpoint, protocol::Endpoint::Tcp(_) | protocol::Endpoint::Udp(_));
+            let mixed = |other: &&DeviceConfig| listens && state.banks.contains_key(&other.id) && other.mixes_with(device);
             if let Some(other) = state.devices.iter().find(mixed) {
                 return Err(format!(
                     "{} uses port {} with another listening address; devices on one port need the same one",
                     other.name, device.port
                 ));
             }
-            (device.address(), state.runnable(&device.map)?, state.freeze_all)
+            let map = state.runnable(&device.map)?;
+            if map.family != meta.family {
+                return Err(wrong_family(&map, meta));
+            }
+            // 서버가 뜨면서 값을 읽을 수 있게 저장소를 먼저 둔다
+            let bank = Bank::new(map, state.freeze_all);
+            state.banks.insert(id.into(), bank);
+            (seat.key, starter)
         };
-        if let std::collections::hash_map::Entry::Vacant(slot) = net.entry(address) {
-            slot.insert(Listener::start(address, self.shared.clone()).await?);
+        if let std::collections::hash_map::Entry::Vacant(place) = net.entry(key.clone()) {
+            match starter.start(Context::new(self.shared.clone(), key)).await {
+                Ok(server) => {
+                    place.insert(server);
+                }
+                Err(error) => {
+                    self.shared.state().banks.remove(id);
+                    return Err(error);
+                }
+            }
         }
-        self.shared.state().banks.insert(id.into(), Bank::new(map, frozen));
         Ok(())
     }
 
@@ -793,7 +905,7 @@ impl Engine {
 
 fn described(state: &State, doc: &MapDoc, rev: Option<&str>) -> Json {
     match state.resolve_doc(doc, &mut vec![doc.id().to_string()]) {
-        Ok(map) => json!({"map": doc, "rev": rev, "resolved": map, "issues": validate(&map), "error": null}),
+        Ok(map) => json!({"map": doc, "rev": rev, "resolved": map, "issues": check(&map), "error": null}),
         Err(error) => json!({"map": doc, "rev": rev, "resolved": null, "issues": [], "error": error}),
     }
 }
@@ -808,26 +920,34 @@ fn import_csv(value: Json) -> Result<Json, String> {
     serde_json::to_value(import::preview(&bytes, &options)?).map_err(|error| error.to_string())
 }
 
-/// 실행 중인 기기가 없는 포트를 닫는다.
-async fn close_idle(shared: &Shared, net: &mut HashMap<SocketAddr, Listener>) {
-    let used: HashSet<SocketAddr> = {
+fn wrong_family(map: &Map, meta: &protocol::Meta) -> String {
+    format!(
+        "map {} uses {} addresses, but {} needs a {} map",
+        map.id, map.family, meta.name, meta.family
+    )
+}
+
+/// 실행 중인 기기가 없는 서버를 멈춘다.
+async fn close_idle(shared: &Shared, net: &mut Servers) {
+    let used: HashSet<Key> = {
         let state = shared.state();
         state
             .devices
             .iter()
             .filter(|device| state.banks.contains_key(&device.id))
-            .map(DeviceConfig::address)
+            .filter_map(|device| protocol::seat(device).ok())
+            .map(|seat| seat.key)
             .collect()
     };
-    let idle: Vec<SocketAddr> = net.keys().filter(|address| !used.contains(address)).copied().collect();
-    for address in idle {
-        if let Some(listener) = net.remove(&address) {
-            listener.stop().await;
+    let idle: Vec<Key> = net.keys().filter(|key| !used.contains(key)).cloned().collect();
+    for key in idle {
+        if let Some(server) = net.remove(&key) {
+            server.stop().await;
         }
     }
 }
 
-async fn reload_if_changed(shared: &Shared, net: &tokio::sync::Mutex<HashMap<SocketAddr, Listener>>) {
+async fn reload_if_changed(shared: &Shared, net: &tokio::sync::Mutex<Servers>) {
     let mut net = net.lock().await;
     shared.state().sync();
     close_idle(shared, &mut net).await;

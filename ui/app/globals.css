@@ -3,30 +3,22 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* 제목 표시줄이 없는 macOS 앱 창 */
+@custom-variant mac (&:is(.mac *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+    --font-sans: var(--font-pretendard), system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
     --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'D2Coding', monospace;
     --color-success: var(--success);
     --color-warning: var(--warning);
-    --color-sidebar-ring: var(--sidebar-ring);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-    --color-sidebar-primary: var(--sidebar-primary);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar: var(--sidebar);
-    --color-chart-5: var(--chart-5);
-    --color-chart-4: var(--chart-4);
-    --color-chart-3: var(--chart-3);
-    --color-chart-2: var(--chart-2);
-    --color-chart-1: var(--chart-1);
+    --color-field: var(--field);
+    --color-selection: var(--selection);
     --color-ring: var(--ring);
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    --color-stopped: var(--stopped);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
@@ -41,86 +33,95 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+    --color-chrome: var(--chrome);
+    --color-screen: var(--screen);
+    --color-rail: var(--rail);
+    --shadow-raise: var(--raise);
+    --shadow-float: var(--float);
+    --color-cell: var(--cell);
+    --color-cell-foreground: var(--cell-foreground);
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --radius-xl: 14px;
 }
 
+/* 바탕(--chrome) 위에 얇은 선을 두른 패널(panel)을 띄우고, 패널 안의 묶음은 inset 으로 나눈다. 강조색은 파랑 하나다 */
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.511 0.086 186.4);
-    --primary-foreground: oklch(0.985 0 0);
-    --success: oklch(0.5 0.12 155);
-    --warning: oklch(0.53 0.12 65);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --chrome: #f3f4f7;
+    --background: #ffffff;
+    --foreground: #16181d;
+    --card: #fafbfc;
+    --popover: #ffffff;
+    --primary: #3560bd;
+    --primary-top: #4a78da;
+    --primary-bottom: #3b69cc;
+    --field: #ffffff;
+    --success: #04734f;
+    --warning: #8a5200;
+    --secondary: #eaecf0;
+    --muted: #f1f2f5;
+    --selection: #e9effb;
+    --destructive: #c02626;
+    --stopped: #dc2626;
+    --border: #e4e6eb;
+    --input: #d0d4dc;
+    --ring: #4c7fe6;
+    --card-foreground: #16181d;
+    --popover-foreground: #16181d;
+    --primary-foreground: #ffffff;
+    --secondary-foreground: #16181d;
+    --muted-foreground: #59606c;
+    --accent: #f1f2f5;
+    --accent-foreground: #16181d;
+    --cell: #eceef2;
+    --cell-foreground: #3b414b;
+    --screen: #0b0c0f;
+    --rail: #fbfbfc;
+    --glow: transparent;
+    --panel: linear-gradient(180deg, #ffffff 0%, #ffffff 100%);
+    --panel-shadow: 0 1px 2px rgb(11 12 15 / 0.05), 0 20px 40px -32px rgb(11 12 15 / 0.25);
+    --raise: 0 1px 2px rgb(11 12 15 / 0.07);
+    --float: 0 0 0 1px rgb(11 12 15 / 0.08), 0 40px 90px -30px rgb(11 12 15 / 0.4);
+    --radius: 0.5rem;
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.72 0.11 182);
-    --primary-foreground: oklch(0.17 0.02 190);
-    --success: oklch(0.78 0.15 155);
-    --warning: oklch(0.82 0.14 80);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --chrome: #08090c;
+    --background: #121419;
+    --foreground: #eaecf0;
+    --card: #15181d;
+    --popover: #14161b;
+    --primary: #7ba6f4;
+    --primary-top: #4f80e6;
+    --primary-bottom: #3f6fd6;
+    --field: #0c0d10;
+    --success: #34d399;
+    --warning: #facc15;
+    --secondary: #1f2228;
+    --muted: #1a1d23;
+    --selection: #1b2538;
+    --destructive: #fca5a5;
+    --stopped: #ef4444;
+    --border: #22252b;
+    --input: #2d3138;
+    --ring: #6b9bf2;
+    --card-foreground: #eaecf0;
+    --popover-foreground: #eaecf0;
+    --primary-foreground: #ffffff;
+    --secondary-foreground: #eaecf0;
+    --muted-foreground: #9aa1ad;
+    --accent: #1a1d23;
+    --accent-foreground: #eaecf0;
+    --cell: #1f2228;
+    --cell-foreground: #c2c7d0;
+    --screen: #0b0c0f;
+    --rail: #0a0b0e;
+    --glow: rgb(128 152 204 / 0.12);
+    --panel: linear-gradient(180deg, #15171c 0%, #101216 100%);
+    --panel-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 1px 2px rgb(0 0 0 / 0.5), 0 32px 64px -44px rgb(0 0 0 / 0.95);
+    --raise: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.4);
+    --float: 0 0 0 1px rgb(255 255 255 / 0.12), 0 40px 90px -30px rgb(0 0 0 / 0.9);
 }
 
 @layer base {
@@ -128,11 +129,43 @@
     @apply border-border outline-ring/50;
     }
   body {
-    @apply bg-background text-foreground;
+    @apply text-foreground;
+    background: radial-gradient(72% 44% at 60% -8%, var(--glow), transparent 72%) var(--chrome);
+    font-size: 13px;
+    letter-spacing: -0.006em;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: break-word;
+    }
+  /* 주소, 값, 명령은 오른쪽에서 쓰는 언어에서도 왼쪽부터 읽는다 */
+  [dir='rtl'] :is(.font-mono, .digits, pre) {
+    direction: ltr;
+    unicode-bidi: isolate;
     }
   html {
     @apply font-sans;
+    font-variant-numeric: tabular-nums;
     color-scheme: light;
+    }
+  html:lang(ko) body {
+    word-break: keep-all;
+    }
+  .lucide {
+    stroke-width: 1.6;
+    }
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 24%, transparent);
+    }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 5px;
+    background: var(--input) content-box;
+    }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
     }
   html.dark {
     color-scheme: dark;
@@ -140,5 +173,83 @@
 }
 
 @utility cell {
-  @apply h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 text-[13px] outline-none hover:border-input focus:border-ring focus:bg-background disabled:opacity-100 disabled:hover:border-transparent;
+  @apply h-7 w-full min-w-0 rounded-[5px] border border-transparent bg-transparent px-2 text-[13px] outline-none hover:border-input focus:border-ring focus:bg-field focus:shadow-[0_0_0_3px_color-mix(in_oklch,var(--ring)_18%,transparent)] disabled:opacity-100 disabled:hover:border-transparent;
+}
+
+/* 표 밖에 홀로 놓인 cell */
+@utility boxed {
+  height: 36px;
+  padding-inline: 10px;
+  border-color: var(--input);
+  border-radius: 8px;
+  background: var(--field);
+}
+
+/* 바탕 위에 뜬 면. 안의 표가 모서리를 넘지 않게 자른다 */
+@utility panel {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--panel-shadow);
+}
+
+/* 패널 안의 묶음 */
+@utility inset-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+}
+
+@utility picked {
+  background: var(--selection);
+}
+
+/* 메뉴와 세그먼트에서 고른 것 */
+@utility chosen {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+/* 읽는 방향은 왼쪽부터여도 자리는 열 이름과 같은 쪽에 맞춘다. 시트는 통째로 왼쪽부터다 */
+[dir='rtl'] .digits:not([dir='ltr'] *) {
+  text-align: right;
+
+  &.text-end {
+    text-align: left;
+  }
+}
+
+/* 주소와 값처럼 자리를 맞춰 읽는 숫자 */
+@utility digits {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* 열 이름과 칸 이름 */
+@utility caption {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+}
+
+/* 맵에 없는 주소 */
+@utility gap-cell {
+  background: repeating-linear-gradient(135deg, transparent 0 5px, var(--input) 5px 6px);
+}
+
+/* 실행 중을 알리는 등 */
+@utility led {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--success) 22%, transparent);
+  @media (prefers-reduced-motion: no-preference) {
+    animation: led 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes led {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in oklch, var(--success) 0%, transparent);
+  }
 }

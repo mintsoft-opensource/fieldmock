@@ -164,12 +164,19 @@ pub enum Source {
     Counter { min: f64, max: f64, step: f64 },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub const MODBUS: &str = "modbus";
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Point {
     pub name: String,
+    #[serde(default = "holding")]
     pub area: Area,
+    #[serde(default)]
     pub address: u16,
+    /// Modbus 가 아닌 맵의 주소. 표기는 프로토콜이 정한다(`DB1.DBW0`, `ns=2;s=Temp` 등). 이 값이 있으면 `area`·`address` 는 쓰지 않는다.
+    #[serde(default)]
+    pub at: String,
     #[serde(rename = "type")]
     pub data_type: DataType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,12 +202,70 @@ pub struct Point {
     pub source: Option<Source>,
 }
 
+/// `at` 으로 주소를 적은 항목은 `area`·`address` 를 파일에 남기지 않는다.
+impl Serialize for Point {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Out<'a> {
+            name: &'a String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            area: Option<Area>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            address: Option<u16>,
+            #[serde(skip_serializing_if = "String::is_empty")]
+            at: &'a String,
+            #[serde(rename = "type")]
+            data_type: DataType,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            order: Option<Order>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            byte: Option<ByteSlot>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            length: Option<u16>,
+            #[serde(skip_serializing_if = "is_one")]
+            scale: f64,
+            #[serde(skip_serializing_if = "is_zero")]
+            offset: f64,
+            #[serde(skip_serializing_if = "String::is_empty")]
+            unit: &'a String,
+            #[serde(skip_serializing_if = "String::is_empty")]
+            description: &'a String,
+            access: Access,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            bits: &'a Vec<BitField>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            source: &'a Option<Source>,
+        }
+        let modbus = self.at.is_empty();
+        Out {
+            name: &self.name,
+            area: modbus.then_some(self.area),
+            address: modbus.then_some(self.address),
+            at: &self.at,
+            data_type: self.data_type,
+            order: self.order,
+            byte: self.byte,
+            length: self.length,
+            scale: self.scale,
+            offset: self.offset,
+            unit: &self.unit,
+            description: &self.description,
+            access: self.access,
+            bits: &self.bits,
+            source: &self.source,
+        }
+        .serialize(serializer)
+    }
+}
+
 impl Point {
     pub fn new(name: &str, area: Area, address: u16, data_type: DataType) -> Self {
         Point {
             name: name.into(),
             area,
             address,
+            at: String::new(),
             data_type,
             order: None,
             byte: None,
@@ -212,6 +277,14 @@ impl Point {
             access: Access::Rw,
             bits: Vec::new(),
             source: None,
+        }
+    }
+
+    /// Modbus 가 아닌 프로토콜의 항목
+    pub fn tag(name: &str, at: &str, data_type: DataType) -> Self {
+        Point {
+            at: at.into(),
+            ..Point::new(name, Area::Holding, 0, data_type)
         }
     }
 
@@ -239,6 +312,9 @@ pub struct Map {
     pub schema: u32,
     pub id: String,
     pub name: String,
+    /// 주소 체계. 같은 체계의 프로토콜끼리 맵을 함께 쓴다(`modbus` 는 TCP·RTU·ASCII).
+    #[serde(default = "modbus", skip_serializing_if = "is_modbus")]
+    pub family: String,
     #[serde(default)]
     pub notation: Notation,
     #[serde(default)]
@@ -253,6 +329,10 @@ pub struct Map {
 }
 
 impl Map {
+    pub fn is_modbus(&self) -> bool {
+        self.family == MODBUS
+    }
+
     pub fn order_of(&self, point: &Point) -> Order {
         point.order.unwrap_or(if point.data_type.is_multi_word() {
             self.order
@@ -428,6 +508,15 @@ pub fn valid_id(id: &str) -> bool {
         && !device
 }
 
+fn modbus() -> String {
+    MODBUS.into()
+}
+fn is_modbus(family: &String) -> bool {
+    family == MODBUS
+}
+fn holding() -> Area {
+    Area::Holding
+}
 fn schema() -> u32 {
     SCHEMA
 }
@@ -454,4 +543,41 @@ fn one_u8() -> u8 {
 }
 fn is_one_u8(value: &u8) -> bool {
     *value == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn base(value: serde_json::Value) -> Map {
+        match MapDoc::from_json(value).unwrap() {
+            MapDoc::Base(map) => map,
+            MapDoc::Variant(_) => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_modbus_map_from_0_0_1_reads_and_writes_back_unchanged() {
+        let old = json!({"schema": 1, "id": "meter", "name": "Meter", "notation": "modicon", "unmapped": "error", "order": "ABCD", "points": [
+            {"name": "voltage", "area": "holding", "address": 0, "type": "uint16", "scale": 0.1, "access": "rw"},
+            {"name": "run", "area": "coil", "address": 3, "type": "bool", "access": "r"}
+        ]});
+        let map = base(old.clone());
+        assert!(map.is_modbus() && map.points[0].at.is_empty());
+        assert_eq!(serde_json::to_value(&map).unwrap(), old);
+    }
+
+    #[test]
+    fn a_point_of_another_protocol_keeps_only_its_own_address() {
+        let map =
+            base(json!({"id": "plc", "name": "PLC", "family": "s7", "points": [{"name": "speed", "at": "DB1.DBW0", "type": "int16"}]}));
+        assert_eq!((map.family.as_str(), map.points[0].at.as_str()), ("s7", "DB1.DBW0"));
+        let saved = serde_json::to_value(&map).unwrap();
+        assert_eq!(
+            saved["points"][0],
+            json!({"name": "speed", "at": "DB1.DBW0", "type": "int16", "access": "rw"})
+        );
+        assert_eq!(base(saved), map);
+    }
 }

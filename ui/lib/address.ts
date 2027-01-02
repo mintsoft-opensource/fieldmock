@@ -1,4 +1,4 @@
-import type { Area, Notation } from './types';
+import { AREAS, type Area, type BaseMap, type Cause, type Notation } from './types';
 
 const DIGITS: Record<Area, number> = { coil: 0, discrete: 1, input: 3, holding: 4 };
 
@@ -34,4 +34,13 @@ export function parseAddress(text: string, notation: Notation): { area?: Area; a
   const area = (Object.keys(DIGITS) as Area[]).find((key) => DIGITS[key] === Math.floor(number / base));
   const address = valid((number % base) - 1);
   return area && address !== null ? { area, address } : null;
+}
+
+/** 엔진은 원인을 0부터 센 주소로 말한다. 맵에 적힌 표기로 바꿔야 규격서와 맞춰 볼 수 있다. */
+export function causeSides(cause: Cause, causes: Cause[], map: BaseMap | null | undefined, name: string): [string, string] {
+  const point = map?.points.find((point) => point.name === name);
+  if (cause.kind !== 'address' || !map || !point || point.at !== undefined) return [cause.reader, cause.device];
+  const moved = causes.find((other) => other.kind === 'area')?.device;
+  const show = (text: string, area: Area) => (/^\d+$/.test(text) ? formatAddress(area, Number(text), map.notation) : text);
+  return [show(cause.reader, point.area), show(cause.device, AREAS.find((area) => area === moved) ?? point.area)];
 }

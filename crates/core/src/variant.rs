@@ -75,16 +75,40 @@ fn area_name(area: Area) -> String {
     format!("{area:?}").to_lowercase()
 }
 
+/// Modbus 가 아닌 주소를 옮기는 함수. 옮길 수 없는 주소면 `None` 을 돌려준다.
+pub type Shift<'a> = &'a dyn Fn(&str, i64) -> Option<String>;
+
 pub fn apply(base: &Map, ops: &[Op]) -> Result<Map, String> {
+    apply_with(base, ops, &|_, _| None)
+}
+
+pub fn apply_with(base: &Map, ops: &[Op], shift: Shift) -> Result<Map, String> {
     let mut map = base.clone();
     for op in ops {
-        step(&mut map, op).map_err(|error| format!("{}: {error}", op.label()))?;
+        step(&mut map, op, shift).map_err(|error| format!("{}: {error}", op.label()))?;
     }
     Ok(map)
 }
 
-fn step(map: &mut Map, op: &Op) -> Result<(), String> {
+fn step(map: &mut Map, op: &Op, shift: Shift) -> Result<(), String> {
+    let modbus = map.is_modbus();
     match op {
+        Op::Shift { by, area, points } if !modbus => {
+            if area.is_some() {
+                return Err("areas belong to Modbus maps".into());
+            }
+            each(
+                map,
+                points,
+                |_| true,
+                |point| {
+                    point.at = shift(&point.at, i64::from(*by))
+                        .ok_or_else(|| format!("{} has an address that cannot be shifted by {by}", point.name))?;
+                    Ok(())
+                },
+            )
+        }
+        Op::Move { .. } if !modbus => Err("areas belong to Modbus maps".into()),
         Op::Shift { by, area, points } => each(
             map,
             points,
@@ -199,6 +223,10 @@ pub struct Combo {
 
 /// 축마다 하나씩(또는 적용 안 함) 골라 모든 조합을 만든다. 결과가 기준 맵이나 다른 조합과 같으면 뺀다.
 pub fn combine(base: &Map, axes: &[Vec<Op>]) -> Result<Vec<Combo>, String> {
+    combine_with(base, axes, &|_, _| None)
+}
+
+pub fn combine_with(base: &Map, axes: &[Vec<Op>], shift: Shift) -> Result<Vec<Combo>, String> {
     let total = axes
         .iter()
         .try_fold(1usize, |total, axis| total.checked_mul(axis.len() + 1))
@@ -220,10 +248,10 @@ pub fn combine(base: &Map, axes: &[Vec<Op>]) -> Result<Vec<Combo>, String> {
     for ops in combos {
         let ops: Vec<Op> = ops
             .into_iter()
-            .filter(|op| apply(base, std::slice::from_ref(op)).as_ref() != Ok(base))
+            .filter(|op| apply_with(base, std::slice::from_ref(op), shift).as_ref() != Ok(base))
             .collect();
         // 적용할 수 없는 조합도 남겨 사용자가 이유를 보게 한다
-        if let Ok(map) = apply(base, &ops) {
+        if let Ok(map) = apply_with(base, &ops, shift) {
             if seen.contains(&map) {
                 continue;
             }
@@ -375,5 +403,31 @@ mod tests {
         assert_eq!(variant_id("pm", "-1", |_| false), "pm-m1");
         assert_eq!(variant_id("pm", "x0.1", |id| id == "pm-x0-1"), "pm-x0-1-2");
         assert!(crate::valid_id(&variant_id(&"a".repeat(64), "+1 CDAB", |_| false)));
+    }
+
+    #[test]
+    fn other_protocols_shift_through_their_own_address_rule() {
+        let mut map = base();
+        map.family = "s7".into();
+        map.points = vec![Point::tag("speed", "DB1.DBW10", DataType::Int16)];
+        let bump = |at: &str, by: i64| {
+            at.strip_prefix("DB1.DBW")?
+                .parse::<i64>()
+                .ok()
+                .map(|n| format!("DB1.DBW{}", n + by))
+        };
+        let ops = [Op::Shift {
+            by: 2,
+            area: None,
+            points: vec![],
+        }];
+        assert_eq!(apply_with(&map, &ops, &bump).unwrap().points[0].at, "DB1.DBW12");
+        assert!(apply(&map, &ops).unwrap_err().contains("cannot be shifted"));
+        let moved = Op::Move {
+            from: None,
+            to: Area::Input,
+            points: vec!["speed".into()],
+        };
+        assert!(apply(&map, &[moved]).unwrap_err().contains("Modbus"));
     }
 }

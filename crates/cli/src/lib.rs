@@ -1,4 +1,5 @@
 mod mcp;
+mod poll;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,33 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Connect to a Modbus, S7, MC, FINS, MEWTOCOL, ADS, EtherNet/IP, OPC UA, BACnet, IEC 104, MQTT, HTTP, CoAP, DNP3, DL/T 645, CJ/T 188, IEC 61850, MTConnect, Mettler Toledo, DL/T 698.45, Q/GDW 1376.1, SL 651, Sparkplug B, FANUC FOCAS2, Open Protocol, DDS, GB/T 28181 or custom frame device like a collector and read or write its points one by one
+    Poll {
+        folder: PathBuf,
+        /// Id of the device in workspace.yaml
+        #[arg(long)]
+        device: String,
+        /// Read every point again after this many seconds, until Ctrl+C
+        #[arg(long)]
+        every: Option<f64>,
+        /// Serial port of this computer to read through, for a device set to a serial port. Uses the port in its settings if left out
+        #[arg(long)]
+        serial: Option<String>,
+        /// Language of the messages, such as ko, ja or pt-BR
+        #[arg(long, default_value = "en")]
+        lang: String,
+    },
+    /// Run one MCP tool without MCP, for scripts and AI agents that have a shell. Prints JSON
+    Call {
+        /// Name of the tool. Leave it out to list every tool with its arguments
+        tool: Option<String>,
+        /// Arguments as a JSON object, or - to read them from stdin
+        #[arg(default_value = "{}")]
+        arguments: String,
+        /// Folder to work on. Without it, the command controls the open FieldMock app
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
     /// Serve the Model Context Protocol on stdin/stdout
     Mcp {
         /// Folder to work on. Without it, the server controls the open FieldMock app
@@ -63,6 +91,8 @@ pub fn is_command(argument: &str) -> bool {
         "run",
         "validate",
         "verify",
+        "poll",
+        "call",
         "mcp",
         "help",
         "--help",
@@ -124,14 +154,45 @@ async fn execute(command: Command) -> Result<bool, String> {
             }
             Ok(report["passed"] == true)
         }
-        Command::Mcp { workspace } => {
-            let session = match workspace {
-                Some(folder) => Session::open(&folder, Origin::Tool, true)?,
-                None => Session::follow_app(),
+        Command::Poll {
+            folder,
+            device,
+            every,
+            serial,
+            lang,
+        } => poll::run(&folder, &device, every, serial.as_deref(), &lang).await,
+        Command::Call {
+            tool,
+            arguments,
+            workspace,
+        } => {
+            let Some(tool) = tool else {
+                println!("{}", serde_json::to_string_pretty(&mcp::tools()).unwrap_or_default());
+                return Ok(true);
             };
-            mcp::serve(session).await?;
+            let text = if arguments == "-" {
+                std::io::read_to_string(std::io::stdin()).map_err(|error| error.to_string())?
+            } else {
+                arguments
+            };
+            let arguments: Json = serde_json::from_str(&text).map_err(|error| format!("the arguments are not JSON: {error}"))?;
+            let session = follow(workspace)?;
+            let result = mcp::run(&session, &tool, arguments).await;
+            session.close().await;
+            println!("{}", serde_json::to_string_pretty(&result?).unwrap_or_default());
             Ok(true)
         }
+        Command::Mcp { workspace } => {
+            mcp::serve(follow(workspace)?).await?;
+            Ok(true)
+        }
+    }
+}
+
+fn follow(workspace: Option<PathBuf>) -> Result<Session, String> {
+    match workspace {
+        Some(folder) => Session::open(&folder, Origin::Tool, true),
+        None => Ok(Session::follow_app()),
     }
 }
 
@@ -164,8 +225,9 @@ async fn run_devices(folder: &Path, freeze: bool) -> Result<bool, String> {
     {
         let config = &device["config"];
         println!(
-            "{}  {}:{} unit {}  map {}",
+            "{}  {}  {}:{} unit {}  map {}",
             text(&config["id"]),
+            config["protocol"].as_str().unwrap_or("modbus-tcp"),
             text(&config["host"]),
             config["port"],
             config["unitId"],

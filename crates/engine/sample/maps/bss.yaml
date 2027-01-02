@@ -1,0 +1,256 @@
+# SunSpec 모델 1(공통), 802(배터리), 803(리튬이온 뱅크, 스트링 2개)의 배치. 215kWh 배터리이고 전류와 전력은 방전이 +, 충전이 - 다
+schema: 1
+id: bss
+name: BSS 예시 (SunSpec)
+notation: zero
+unmapped: error
+order: ABCD
+points:
+  - { name: sunspec_id, area: holding, address: 40000, type: string, length: 4, access: r, description: SunSpec 표식, source: { kind: fixed, value: SunS } }
+  - { name: common_model, area: holding, address: 40002, type: uint16, access: r, description: 공통 모델 번호, source: { kind: fixed, value: 1 } }
+  - { name: common_length, area: holding, address: 40003, type: uint16, access: r, description: 공통 모델 길이, source: { kind: fixed, value: 66 } }
+  - { name: manufacturer, area: holding, address: 40004, type: string, length: 32, access: r, description: 제조사, source: { kind: fixed, value: FieldMock } }
+  - { name: model, area: holding, address: 40020, type: string, length: 32, access: r, description: 모델, source: { kind: fixed, value: BSS-215K } }
+  - { name: options, area: holding, address: 40036, type: string, length: 16, access: r, description: 옵션 }
+  - { name: version, area: holding, address: 40044, type: string, length: 16, access: r, description: 펌웨어 버전, source: { kind: fixed, value: "1.0.0" } }
+  - { name: serial_number, area: holding, address: 40052, type: string, length: 32, access: r, description: 일련번호, source: { kind: fixed, value: FM-BSS-0001 } }
+  - { name: device_address, area: holding, address: 40068, type: uint16, access: r, description: 기기 주소, source: { kind: fixed, value: 1 } }
+  - { name: pad, area: holding, address: 40069, type: int16, access: r, description: 빈 칸, source: { kind: fixed, value: -32768 } }
+  - { name: battery_model, area: holding, address: 40070, type: uint16, access: r, description: 배터리 모델 번호, source: { kind: fixed, value: 802 } }
+  - { name: battery_length, area: holding, address: 40071, type: uint16, access: r, description: 배터리 모델 길이, source: { kind: fixed, value: 62 } }
+  - { name: battery_capacity_ah, area: holding, address: 40072, type: uint16, unit: Ah, access: r, description: 정격 전류 용량, source: { kind: fixed, value: 280 } }
+  - { name: battery_capacity, area: holding, address: 40073, type: uint16, scale: 100, unit: Wh, access: r, description: 정격 전력량, source: { kind: fixed, value: 215000 } }
+  - { name: battery_charge_max, area: holding, address: 40074, type: uint16, scale: 100, unit: W, access: r, description: 최대 충전 전력, source: { kind: fixed, value: 107500 } }
+  - { name: battery_discharge_max, area: holding, address: 40075, type: uint16, scale: 100, unit: W, access: r, description: 최대 방전 전력, source: { kind: fixed, value: 107500 } }
+  - { name: battery_self_discharge, area: holding, address: 40076, type: uint16, scale: 0.1, unit: "%", access: r, description: 자가 방전율, source: { kind: fixed, value: 0.1 } }
+  - { name: battery_soc_max, area: holding, address: 40077, type: uint16, scale: 0.1, unit: "%", access: r, description: 정격 최대 충전율, source: { kind: fixed, value: 95 } }
+  - { name: battery_soc_min, area: holding, address: 40078, type: uint16, scale: 0.1, unit: "%", access: r, description: 정격 최소 충전율, source: { kind: fixed, value: 5 } }
+  - { name: battery_soc_reserve_max, area: holding, address: 40079, type: uint16, scale: 0.1, unit: "%", description: 운전 상한 충전율, source: { kind: fixed, value: 90 } }
+  - { name: battery_soc_reserve_min, area: holding, address: 40080, type: uint16, scale: 0.1, unit: "%", description: 운전 하한 충전율, source: { kind: fixed, value: 10 } }
+  - { name: battery_soc, area: holding, address: 40081, type: uint16, scale: 0.1, unit: "%", access: r, description: 충전율, source: { kind: walk, min: 58, max: 62, step: 0.1 } }
+  - { name: battery_dod, area: holding, address: 40082, type: uint16, scale: 0.1, unit: "%", access: r, description: 방전 깊이, source: { kind: fixed, value: 40 } }
+  - { name: battery_soh, area: holding, address: 40083, type: uint16, scale: 0.1, unit: "%", access: r, description: 건강도, source: { kind: fixed, value: 98.5 } }
+  - { name: battery_cycles, area: holding, address: 40084, type: uint32, access: r, description: 충방전 횟수, source: { kind: fixed, value: 412 } }
+  - { name: battery_cha_st, area: holding, address: 40086, type: uint16, access: r, description: 없음, source: { kind: fixed, value: 65535 } }
+  - name: battery_control
+    area: holding
+    address: 40087
+    type: uint16
+    access: r
+    description: 제어 위치
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 1, labels: { 0: 원격, 1: 현장 } }
+  - { name: battery_heartbeat, area: holding, address: 40088, type: uint16, access: r, description: 배터리 생존 신호, source: { kind: counter, min: 0, max: 65534, step: 1 } }
+  - { name: battery_controller_heartbeat, area: holding, address: 40089, type: uint16, description: 제어기 생존 신호, source: { kind: fixed, value: 0 } }
+  - { name: battery_alarm_reset, area: holding, address: 40090, type: uint16, description: 경보 해제(1), source: { kind: fixed, value: 0 } }
+  - name: battery_type
+    area: holding
+    address: 40091
+    type: uint16
+    access: r
+    description: 배터리 종류
+    source: { kind: fixed, value: 4 }
+    bits:
+      - { name: state, bit: 0, width: 4, labels: { 0: 모름, 1: 납축전지, 2: 니켈수소, 3: 니켈카드뮴, 4: 리튬이온, 9: 나트륨황, 10: 흐름 전지 } }
+  - name: battery_state
+    area: holding
+    address: 40092
+    type: uint16
+    access: r
+    description: 뱅크 상태
+    source: { kind: fixed, value: 3 }
+    bits:
+      - { name: state, bit: 0, width: 7, labels: { 1: 분리, 2: 초기화 중, 3: 연결, 4: 대기, 5: 충전율 보호, 6: 정지 중, 99: 고장 } }
+  - { name: battery_state_vnd, area: holding, address: 40093, type: uint16, access: r, description: 없음, source: { kind: fixed, value: 65535 } }
+  - { name: battery_warr_dt, area: holding, address: 40094, type: uint32, access: r, description: 없음, source: { kind: fixed, value: 4294967295 } }
+  - { name: battery_alarm_high, area: holding, address: 40096, type: uint16, access: r, description: 경보 위쪽 16비트, source: { kind: fixed, value: 0 } }
+  - name: battery_alarm
+    area: holding
+    address: 40097
+    type: uint16
+    access: r
+    description: 경보
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: communication_error, bit: 0 }
+      - { name: over_temp_alarm, bit: 1 }
+      - { name: over_temp_warning, bit: 2 }
+      - { name: under_temp_alarm, bit: 3 }
+      - { name: under_temp_warning, bit: 4 }
+      - { name: over_charge_current_alarm, bit: 5 }
+      - { name: over_charge_current_warning, bit: 6 }
+      - { name: over_discharge_current_alarm, bit: 7 }
+      - { name: over_discharge_current_warning, bit: 8 }
+      - { name: over_volt_alarm, bit: 9 }
+      - { name: over_volt_warning, bit: 10 }
+      - { name: under_volt_alarm, bit: 11 }
+      - { name: under_volt_warning, bit: 12 }
+      - { name: under_soc_min_alarm, bit: 13 }
+      - { name: under_soc_min_warning, bit: 14 }
+      - { name: over_soc_max_alarm, bit: 15 }
+  - { name: battery_alarm_2, area: holding, address: 40098, type: uint32, access: r, description: 경보 2(예약), source: { kind: fixed, value: 0 } }
+  - { name: battery_vendor_alarm_1, area: holding, address: 40100, type: uint32, access: r, description: 제조사 경보 1, source: { kind: fixed, value: 0 } }
+  - { name: battery_vendor_alarm_2, area: holding, address: 40102, type: uint32, access: r, description: 제조사 경보 2, source: { kind: fixed, value: 0 } }
+  - { name: battery_voltage, area: holding, address: 40104, type: uint16, scale: 0.1, unit: V, access: r, description: 뱅크 전압, source: { kind: walk, min: 765, max: 771, step: 0.3 } }
+  - { name: battery_voltage_max, area: holding, address: 40105, type: uint16, scale: 0.1, unit: V, access: r, description: 최대 전압, source: { kind: fixed, value: 876 } }
+  - { name: battery_voltage_min, area: holding, address: 40106, type: uint16, scale: 0.1, unit: V, access: r, description: 최소 전압, source: { kind: fixed, value: 672 } }
+  - { name: battery_cell_voltage_max, area: holding, address: 40107, type: uint16, scale: 0.001, unit: V, access: r, description: 가장 높은 셀 전압, source: { kind: walk, min: 3.21, max: 3.216, step: 0.001 } }
+  - { name: battery_cell_voltage_max_string, area: holding, address: 40108, type: uint16, access: r, description: 가장 높은 셀의 스트링, source: { kind: fixed, value: 1 } }
+  - { name: battery_cell_voltage_max_module, area: holding, address: 40109, type: uint16, access: r, description: 가장 높은 셀의 모듈, source: { kind: fixed, value: 4 } }
+  - { name: battery_cell_voltage_min, area: holding, address: 40110, type: uint16, scale: 0.001, unit: V, access: r, description: 가장 낮은 셀 전압, source: { kind: walk, min: 3.19, max: 3.196, step: 0.001 } }
+  - { name: battery_cell_voltage_min_string, area: holding, address: 40111, type: uint16, access: r, description: 가장 낮은 셀의 스트링, source: { kind: fixed, value: 2 } }
+  - { name: battery_cell_voltage_min_module, area: holding, address: 40112, type: uint16, access: r, description: 가장 낮은 셀의 모듈, source: { kind: fixed, value: 11 } }
+  - { name: battery_cell_voltage_average, area: holding, address: 40113, type: uint16, scale: 0.001, unit: V, access: r, description: 평균 셀 전압, source: { kind: walk, min: 3.2, max: 3.206, step: 0.001 } }
+  - { name: battery_current, area: holding, address: 40114, type: int16, scale: 0.1, unit: A, access: r, description: "직류 전류(방전 +, 충전 -)", source: { kind: sine, min: -132.8, max: 132.8, periodSec: 600 } }
+  - { name: battery_charge_current_max, area: holding, address: 40115, type: uint16, scale: 0.1, unit: A, access: r, description: 최대 충전 전류, source: { kind: fixed, value: 140 } }
+  - { name: battery_discharge_current_max, area: holding, address: 40116, type: uint16, scale: 0.1, unit: A, access: r, description: 최대 방전 전류, source: { kind: fixed, value: 140 } }
+  - { name: battery_power, area: holding, address: 40117, type: int16, scale: 10, unit: W, access: r, description: "직류 전력(방전 +, 충전 -)", source: { kind: sine, min: -102000, max: 102000, periodSec: 600 } }
+  - name: battery_inverter_request
+    area: holding
+    address: 40118
+    type: uint16
+    access: r
+    description: 변환기에 바라는 상태
+    source: { kind: fixed, value: 0 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 0: 없음, 1: 기동, 2: 정지 } }
+  - { name: battery_power_request, area: holding, address: 40119, type: int16, scale: 10, unit: W, access: r, description: 배터리가 바라는 전력, source: { kind: fixed, value: 0 } }
+  - name: battery_connect
+    area: holding
+    address: 40120
+    type: uint16
+    description: 연결 지령
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 1: 연결, 2: 분리 } }
+  - name: battery_inverter_state
+    area: holding
+    address: 40121
+    type: uint16
+    description: 변환기 상태 알림
+    source: { kind: fixed, value: 3 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 1: 정지, 2: 대기, 3: 운전 } }
+  - { name: battery_ahrtg_sf, area: holding, address: 40122, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 0 } }
+  - { name: battery_whrtg_sf, area: holding, address: 40123, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 2 } }
+  - { name: battery_wcha_dis_cha_max_sf, area: holding, address: 40124, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 2 } }
+  - { name: battery_dis_cha_rte_sf, area: holding, address: 40125, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: battery_so_c_sf, area: holding, address: 40126, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: battery_do_d_sf, area: holding, address: 40127, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: battery_so_h_sf, area: holding, address: 40128, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: battery_v_sf, area: holding, address: 40129, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: battery_cell_v_sf, area: holding, address: 40130, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -3 } }
+  - { name: battery_a_sf, area: holding, address: 40131, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: battery_amax_sf, area: holding, address: 40132, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: battery_w_sf, area: holding, address: 40133, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: 1 } }
+  - { name: bank_model, area: holding, address: 40134, type: uint16, access: r, description: 리튬이온 뱅크 모델 번호, source: { kind: fixed, value: 803 } }
+  - { name: bank_length, area: holding, address: 40135, type: uint16, access: r, description: 리튬이온 뱅크 모델 길이, source: { kind: fixed, value: 90 } }
+  - { name: bank_strings, area: holding, address: 40136, type: uint16, access: r, description: 스트링 수, source: { kind: fixed, value: 2 } }
+  - { name: bank_strings_connected, area: holding, address: 40137, type: uint16, access: r, description: 연결된 스트링 수, source: { kind: fixed, value: 2 } }
+  - { name: bank_temp_max, area: holding, address: 40138, type: int16, scale: 0.1, unit: °C, access: r, description: 가장 높은 모듈 온도, source: { kind: walk, min: 29, max: 31, step: 0.1 } }
+  - { name: bank_temp_max_string, area: holding, address: 40139, type: uint16, access: r, description: 가장 뜨거운 모듈의 스트링, source: { kind: fixed, value: 1 } }
+  - { name: bank_temp_max_module, area: holding, address: 40140, type: uint16, access: r, description: 가장 뜨거운 모듈, source: { kind: fixed, value: 8 } }
+  - { name: bank_temp_min, area: holding, address: 40141, type: int16, scale: 0.1, unit: °C, access: r, description: 가장 낮은 모듈 온도, source: { kind: walk, min: 24, max: 26, step: 0.1 } }
+  - { name: bank_temp_min_string, area: holding, address: 40142, type: uint16, access: r, description: 가장 찬 모듈의 스트링, source: { kind: fixed, value: 2 } }
+  - { name: bank_temp_min_module, area: holding, address: 40143, type: uint16, access: r, description: 가장 찬 모듈, source: { kind: fixed, value: 1 } }
+  - { name: bank_temp_average, area: holding, address: 40144, type: int16, scale: 0.1, unit: °C, access: r, description: 평균 모듈 온도, source: { kind: walk, min: 26.5, max: 28.5, step: 0.1 } }
+  - { name: bank_string_voltage_max, area: holding, address: 40145, type: uint16, scale: 0.1, unit: V, access: r, description: 가장 높은 스트링 전압, source: { kind: walk, min: 769, max: 771, step: 0.2 } }
+  - { name: bank_string_voltage_max_string, area: holding, address: 40146, type: uint16, access: r, description: 전압이 가장 높은 스트링, source: { kind: fixed, value: 1 } }
+  - { name: bank_string_voltage_min, area: holding, address: 40147, type: uint16, scale: 0.1, unit: V, access: r, description: 가장 낮은 스트링 전압, source: { kind: walk, min: 765, max: 767, step: 0.2 } }
+  - { name: bank_string_voltage_min_string, area: holding, address: 40148, type: uint16, access: r, description: 전압이 가장 낮은 스트링, source: { kind: fixed, value: 2 } }
+  - { name: bank_string_voltage_average, area: holding, address: 40149, type: uint16, scale: 0.1, unit: V, access: r, description: 평균 스트링 전압, source: { kind: walk, min: 767, max: 769, step: 0.2 } }
+  - { name: bank_str_amax, area: holding, address: 40150, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: bank_str_amax_str, area: holding, address: 40151, type: uint16, access: r, description: 없음, source: { kind: fixed, value: 65535 } }
+  - { name: bank_str_amin, area: holding, address: 40152, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: bank_str_amin_str, area: holding, address: 40153, type: uint16, access: r, description: 없음, source: { kind: fixed, value: 65535 } }
+  - { name: bank_string_current_average, area: holding, address: 40154, type: int16, scale: 0.1, unit: A, access: r, description: 평균 스트링 전류, source: { kind: sine, min: -66.4, max: 66.4, periodSec: 600 } }
+  - { name: bank_balancing, area: holding, address: 40155, type: uint16, access: r, description: 균등화 중인 셀 수, source: { kind: fixed, value: 0 } }
+  - { name: bank_cell_v_sf, area: holding, address: 40156, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -3 } }
+  - { name: bank_mod_tmp_sf, area: holding, address: 40157, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: bank_a_sf, area: holding, address: 40158, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: bank_so_h_sf, area: holding, address: 40159, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: bank_so_c_sf, area: holding, address: 40160, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: bank_v_sf, area: holding, address: 40161, type: int16, access: r, description: 배율(10의 지수), source: { kind: fixed, value: -1 } }
+  - { name: bank_string_1_modules, area: holding, address: 40162, type: uint16, access: r, description: 스트링 1 모듈 수, source: { kind: fixed, value: 15 } }
+  - { name: bank_string_1_state, area: holding, address: 40163, type: uint32, access: r, description: "스트링 1 상태 비트(0 사용, 1 접촉기)", source: { kind: fixed, value: 3 } }
+  - { name: bank_string_1_connect_failure, area: holding, address: 40165, type: uint16, access: r, description: 스트링 1 연결 실패 원인, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_1_soc, area: holding, address: 40166, type: uint16, scale: 0.1, unit: "%", access: r, description: 스트링 1 충전율, source: { kind: walk, min: 58, max: 62, step: 0.1 } }
+  - { name: bank_string_1_soh, area: holding, address: 40167, type: uint16, scale: 0.1, unit: "%", access: r, description: 스트링 1 건강도, source: { kind: fixed, value: 98.5 } }
+  - { name: bank_string_1_current, area: holding, address: 40168, type: int16, scale: 0.1, unit: A, access: r, description: 스트링 1 전류, source: { kind: sine, min: -66.4, max: 66.4, periodSec: 600 } }
+  - { name: bank_string_1_cell_voltage_max, area: holding, address: 40169, type: uint16, scale: 0.001, unit: V, access: r, description: 스트링 1 가장 높은 셀 전압, source: { kind: walk, min: 3.21, max: 3.216, step: 0.001 } }
+  - { name: bank_string_1_cell_voltage_max_module, area: holding, address: 40170, type: uint16, access: r, description: 스트링 1 가장 높은 셀의 모듈, source: { kind: fixed, value: 4 } }
+  - { name: bank_string_1_cell_voltage_min, area: holding, address: 40171, type: uint16, scale: 0.001, unit: V, access: r, description: 스트링 1 가장 낮은 셀 전압, source: { kind: walk, min: 3.19, max: 3.196, step: 0.001 } }
+  - { name: bank_string_1_cell_voltage_min_module, area: holding, address: 40172, type: uint16, access: r, description: 스트링 1 가장 낮은 셀의 모듈, source: { kind: fixed, value: 11 } }
+  - { name: bank_string_1_cell_voltage_average, area: holding, address: 40173, type: uint16, scale: 0.001, unit: V, access: r, description: 스트링 1 평균 셀 전압, source: { kind: walk, min: 3.2, max: 3.206, step: 0.001 } }
+  - { name: bank_string_1_temp_max, area: holding, address: 40174, type: int16, scale: 0.1, unit: °C, access: r, description: 스트링 1 가장 높은 모듈 온도, source: { kind: walk, min: 29, max: 31, step: 0.1 } }
+  - { name: bank_string_1_temp_max_module, area: holding, address: 40175, type: uint16, access: r, description: 스트링 1 가장 뜨거운 모듈, source: { kind: fixed, value: 8 } }
+  - { name: bank_string_1_temp_min, area: holding, address: 40176, type: int16, scale: 0.1, unit: °C, access: r, description: 스트링 1 가장 낮은 모듈 온도, source: { kind: walk, min: 24, max: 26, step: 0.1 } }
+  - { name: bank_string_1_temp_min_module, area: holding, address: 40177, type: uint16, access: r, description: 스트링 1 가장 찬 모듈, source: { kind: fixed, value: 1 } }
+  - { name: bank_string_1_temp_average, area: holding, address: 40178, type: int16, scale: 0.1, unit: °C, access: r, description: 스트링 1 평균 모듈 온도, source: { kind: walk, min: 26.5, max: 28.5, step: 0.1 } }
+  - { name: bank_string_1_disabled_reason, area: holding, address: 40179, type: uint16, access: r, description: 스트링 1 사용하지 않는 이유, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_1_contactors, area: holding, address: 40180, type: uint32, access: r, description: 스트링 1 접촉기 상태 비트, source: { kind: fixed, value: 3 } }
+  - { name: bank_string_1_alarm, area: holding, address: 40182, type: uint32, access: r, description: 스트링 1 경보 비트, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_1_alarm_2, area: holding, address: 40184, type: uint32, access: r, description: 스트링 1 경보 비트 2, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_1_str_evt_vnd1, area: holding, address: 40186, type: uint32, access: r, description: 없음, source: { kind: fixed, value: 4294967295 } }
+  - { name: bank_string_1_str_evt_vnd2, area: holding, address: 40188, type: uint32, access: r, description: 없음, source: { kind: fixed, value: 4294967295 } }
+  - name: bank_string_1_enable
+    area: holding
+    address: 40190
+    type: uint16
+    description: 스트링 1 사용 지령
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 1: 사용, 2: 사용 안 함 } }
+  - name: bank_string_1_connect
+    area: holding
+    address: 40191
+    type: uint16
+    description: 스트링 1 연결 지령
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 1: 연결, 2: 분리 } }
+  - { name: bank_string_1_pad1, area: holding, address: 40192, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: bank_string_1_pad2, area: holding, address: 40193, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: bank_string_2_modules, area: holding, address: 40194, type: uint16, access: r, description: 스트링 2 모듈 수, source: { kind: fixed, value: 15 } }
+  - { name: bank_string_2_state, area: holding, address: 40195, type: uint32, access: r, description: "스트링 2 상태 비트(0 사용, 1 접촉기)", source: { kind: fixed, value: 3 } }
+  - { name: bank_string_2_connect_failure, area: holding, address: 40197, type: uint16, access: r, description: 스트링 2 연결 실패 원인, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_2_soc, area: holding, address: 40198, type: uint16, scale: 0.1, unit: "%", access: r, description: 스트링 2 충전율, source: { kind: walk, min: 58, max: 62, step: 0.1 } }
+  - { name: bank_string_2_soh, area: holding, address: 40199, type: uint16, scale: 0.1, unit: "%", access: r, description: 스트링 2 건강도, source: { kind: fixed, value: 98.5 } }
+  - { name: bank_string_2_current, area: holding, address: 40200, type: int16, scale: 0.1, unit: A, access: r, description: 스트링 2 전류, source: { kind: sine, min: -66.4, max: 66.4, periodSec: 600 } }
+  - { name: bank_string_2_cell_voltage_max, area: holding, address: 40201, type: uint16, scale: 0.001, unit: V, access: r, description: 스트링 2 가장 높은 셀 전압, source: { kind: walk, min: 3.21, max: 3.216, step: 0.001 } }
+  - { name: bank_string_2_cell_voltage_max_module, area: holding, address: 40202, type: uint16, access: r, description: 스트링 2 가장 높은 셀의 모듈, source: { kind: fixed, value: 4 } }
+  - { name: bank_string_2_cell_voltage_min, area: holding, address: 40203, type: uint16, scale: 0.001, unit: V, access: r, description: 스트링 2 가장 낮은 셀 전압, source: { kind: walk, min: 3.19, max: 3.196, step: 0.001 } }
+  - { name: bank_string_2_cell_voltage_min_module, area: holding, address: 40204, type: uint16, access: r, description: 스트링 2 가장 낮은 셀의 모듈, source: { kind: fixed, value: 11 } }
+  - { name: bank_string_2_cell_voltage_average, area: holding, address: 40205, type: uint16, scale: 0.001, unit: V, access: r, description: 스트링 2 평균 셀 전압, source: { kind: walk, min: 3.2, max: 3.206, step: 0.001 } }
+  - { name: bank_string_2_temp_max, area: holding, address: 40206, type: int16, scale: 0.1, unit: °C, access: r, description: 스트링 2 가장 높은 모듈 온도, source: { kind: walk, min: 29, max: 31, step: 0.1 } }
+  - { name: bank_string_2_temp_max_module, area: holding, address: 40207, type: uint16, access: r, description: 스트링 2 가장 뜨거운 모듈, source: { kind: fixed, value: 8 } }
+  - { name: bank_string_2_temp_min, area: holding, address: 40208, type: int16, scale: 0.1, unit: °C, access: r, description: 스트링 2 가장 낮은 모듈 온도, source: { kind: walk, min: 24, max: 26, step: 0.1 } }
+  - { name: bank_string_2_temp_min_module, area: holding, address: 40209, type: uint16, access: r, description: 스트링 2 가장 찬 모듈, source: { kind: fixed, value: 1 } }
+  - { name: bank_string_2_temp_average, area: holding, address: 40210, type: int16, scale: 0.1, unit: °C, access: r, description: 스트링 2 평균 모듈 온도, source: { kind: walk, min: 26.5, max: 28.5, step: 0.1 } }
+  - { name: bank_string_2_disabled_reason, area: holding, address: 40211, type: uint16, access: r, description: 스트링 2 사용하지 않는 이유, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_2_contactors, area: holding, address: 40212, type: uint32, access: r, description: 스트링 2 접촉기 상태 비트, source: { kind: fixed, value: 3 } }
+  - { name: bank_string_2_alarm, area: holding, address: 40214, type: uint32, access: r, description: 스트링 2 경보 비트, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_2_alarm_2, area: holding, address: 40216, type: uint32, access: r, description: 스트링 2 경보 비트 2, source: { kind: fixed, value: 0 } }
+  - { name: bank_string_2_str_evt_vnd1, area: holding, address: 40218, type: uint32, access: r, description: 없음, source: { kind: fixed, value: 4294967295 } }
+  - { name: bank_string_2_str_evt_vnd2, area: holding, address: 40220, type: uint32, access: r, description: 없음, source: { kind: fixed, value: 4294967295 } }
+  - name: bank_string_2_enable
+    area: holding
+    address: 40222
+    type: uint16
+    description: 스트링 2 사용 지령
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 1: 사용, 2: 사용 안 함 } }
+  - name: bank_string_2_connect
+    area: holding
+    address: 40223
+    type: uint16
+    description: 스트링 2 연결 지령
+    source: { kind: fixed, value: 1 }
+    bits:
+      - { name: state, bit: 0, width: 2, labels: { 1: 연결, 2: 분리 } }
+  - { name: bank_string_2_pad1, area: holding, address: 40224, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: bank_string_2_pad2, area: holding, address: 40225, type: int16, access: r, description: 없음, source: { kind: fixed, value: -32768 } }
+  - { name: end_model, area: holding, address: 40226, type: uint16, access: r, description: 끝 표식, source: { kind: fixed, value: 65535 } }
+  - { name: end_length, area: holding, address: 40227, type: uint16, access: r, description: 끝 길이, source: { kind: fixed, value: 0 } }

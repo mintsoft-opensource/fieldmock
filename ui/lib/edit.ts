@@ -1,5 +1,5 @@
 import { parseAddress } from './address';
-import { AREAS, type BaseMap, type DataType, type Notation, type Point, TYPES } from './types';
+import { AREAS, type BaseMap, type DataType, type Notation, type Point, type Scalar, TYPES } from './types';
 
 export function words(point: Point): number {
   switch (point.type) {
@@ -39,6 +39,13 @@ export function tidyPoint(point: Point): Point {
   return next;
 }
 
+/** 화면에 적은 값을 맵에 저장할 고정값으로 바꾼다. 읽을 수 없으면 글자 그대로 둔다. */
+export function fixedValue(type: DataType, text: string): Scalar {
+  if (type === 'bool') return /^(true|on|1)$/i.test(text.trim()) ? true : /^(false|off|0)$/i.test(text.trim()) ? false : text;
+  if (type === 'string' || !text.trim() || Number.isNaN(Number(text))) return text;
+  return Number.isSafeInteger(Number(text)) || /[.e]/i.test(text) ? Number(text) : text;
+}
+
 export function uniqueName(points: Point[], base: string): string {
   const taken = new Set(points.map((point) => point.name));
   if (!taken.has(base)) return base;
@@ -46,8 +53,10 @@ export function uniqueName(points: Point[], base: string): string {
 }
 
 /** 마지막 항목 바로 뒤 주소에 같은 타입의 새 항목을 만든다. */
-export function nextPoint(points: Point[], after?: Point): Point {
+export function nextPoint(points: Point[], after?: Point, modbus = true, example = ''): Point {
   const last = after ?? points.at(-1);
+  // 다른 체계의 주소는 다음 자리를 알 수 없어 비워 두고 입력받는다. 첫 항목은 주소 예로 시작한다
+  if (!modbus) return tidyPoint({ name: uniqueName(points, 'point'), at: last ? '' : example, type: last?.type ?? 'uint16', access: last?.access ?? 'rw' } as Point);
   if (!last) return { name: 'point', area: 'holding', address: 0, type: 'uint16', access: 'rw' };
   return tidyPoint({
     name: uniqueName(points, 'point'),
@@ -60,13 +69,13 @@ export function nextPoint(points: Point[], after?: Point): Point {
 }
 
 /** 스프레드시트에서 복사한 행(주소, 이름, 타입, 배율, 단위)을 항목으로 바꾼다. */
-export function parsePaste(text: string, notation: Notation, existing: Point[]): { points: Point[]; skipped: number } {
+export function parsePaste(text: string, notation: Notation, existing: Point[], modbus = true): { points: Point[]; skipped: number } {
   const points: Point[] = [];
   let skipped = 0;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const [address = '', name = '', type = '', scale = '', unit = ''] = line.split('\t').map((cell) => cell.trim());
-    const parsed = parseAddress(address, notation);
+    const parsed = modbus ? parseAddress(address, notation) : address ? { at: address } : null;
     const kind = TYPES.find((candidate) => candidate === type.toLowerCase()) ?? (type ? undefined : 'uint16');
     const factor = scale ? Number(scale) : 1;
     if (!parsed || !kind || !Number.isFinite(factor) || factor === 0) {
@@ -74,12 +83,11 @@ export function parsePaste(text: string, notation: Notation, existing: Point[]):
       continue;
     }
     const point: Point = {
-      name: uniqueName([...existing, ...points], name || `p${parsed.address}`),
-      area: parsed.area ?? 'holding',
-      address: parsed.address,
+      name: uniqueName([...existing, ...points], name || ('at' in parsed ? parsed.at : `p${parsed.address}`)),
+      ...('at' in parsed ? { at: parsed.at } : { area: parsed.area ?? 'holding', address: parsed.address }),
       type: kind,
       access: 'rw',
-    };
+    } as Point;
     if (factor !== 1) point.scale = factor;
     if (unit) point.unit = unit;
     points.push(tidyPoint(point));
@@ -88,7 +96,7 @@ export function parsePaste(text: string, notation: Notation, existing: Point[]):
 }
 
 export const sortPoints = (points: Point[]) =>
-  [...points].sort((a, b) => AREAS.indexOf(b.area) - AREAS.indexOf(a.area) || a.address - b.address);
+  [...points].sort((a, b) => (a.at !== undefined || b.at !== undefined ? (a.at ?? '').localeCompare(b.at ?? '', 'en', { numeric: true }) : 0) || AREAS.indexOf(b.area) - AREAS.indexOf(a.area) || a.address - b.address);
 
 export function slug(name: string, taken: (id: string) => boolean, fallback = 'map'): string {
   const base =
@@ -108,11 +116,15 @@ export interface Draft {
   saved: BaseMap;
   past: BaseMap[];
   future: BaseMap[];
+  /** 파일에서 새로 읽을 때마다 달라진다 */
+  opened?: number;
 }
 
 const HISTORY = 100;
 
-export const startDraft = (map: BaseMap, rev: string): Draft => ({ map, rev, saved: map, past: [], future: [] });
+let opened = Date.now();
+
+export const startDraft = (map: BaseMap, rev: string): Draft => ({ map, rev, saved: map, past: [], future: [], opened: ++opened });
 export const isDirty = (draft: Draft) => JSON.stringify(draft.map) !== JSON.stringify(draft.saved);
 export const change = (draft: Draft, map: BaseMap): Draft =>
   JSON.stringify(map) === JSON.stringify(draft.map) ? draft : { ...draft, map, past: [...draft.past, draft.map].slice(-HISTORY), future: [] };

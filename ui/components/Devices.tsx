@@ -1,263 +1,245 @@
 'use client';
 
 import { cn } from 'cn';
-import { PencilIcon, PlayIcon, PlusIcon, SquareIcon, Trash2Icon } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Empty, Field, Note, type Question, Select } from '@/components/common';
+import { CableIcon, LockIcon, PlayIcon, SquareIcon, Trash2Icon } from 'lucide-react';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { DeviceState, Empty, Note, type Question } from '@/components/common';
+import { ConnectDialog } from '@/components/ConnectDialog';
+import { DeviceForm } from '@/components/DeviceForm';
 import { LiveValue } from '@/components/Inspector';
+import { Log } from '@/components/Log';
+import { StartHint, StartServer } from '@/components/StartServer';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { formatAddress } from '@/lib/address';
 import { call } from '@/lib/api';
-import { slug } from '@/lib/edit';
+import { isStale, newDevice, protocolOf, revisionOf } from '@/lib/devices';
 import { explain } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
-import type { Device, DeviceConfig, PointView, Snapshot } from '@/lib/types';
+import { useProtocols } from '@/lib/protocols';
+import type { BaseMap, Device, DeviceConfig, MapDetails, MapSummary, PointView, Snapshot } from '@/lib/types';
 
-export function Devices({
-  snapshot,
-  defaultMap,
-  refresh,
-  ask,
-  fail,
-}: {
+/** 맵 하나를 여는 서버. 왼쪽은 상태와 현재값, 오른쪽은 받은 요청이다 */
+export function Devices({ snapshot, server, map, wanted, refresh, ask, fail, onSelect, who, total }: {
   snapshot: Snapshot | null;
-  defaultMap: string | null;
+  server: Device | undefined;
+  map: MapSummary | null;
+  /** 이 맵을 만들 때 고른 프로토콜 */
+  wanted: string | undefined;
   refresh: () => Promise<void>;
   ask: (question: Question) => void;
   fail: (error: unknown) => void;
+  onSelect: (id: string) => void;
+  /** 주소로 클라이언트 이름을 찾는다 */
+  who: (peer: string) => string;
+  /** 엔진이 센 요청 수 */
+  total: number;
 }) {
-  const { t, language } = usePreferences();
-  const [selected, setSelected] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ device: DeviceConfig; create: boolean } | null>(null);
-  const devices = snapshot?.devices ?? [];
-  const current = devices.find((device) => device.config.id === selected) ?? devices[0];
+  const { t } = usePreferences();
+  const protocols = useProtocols();
+  const [form, setForm] = useState<{ device: DeviceConfig; create: boolean } | null>(null);
+  const setup = () => map && snapshot && setForm({ create: true, device: newDevice(snapshot, protocols, map, wanted) });
 
-  const act = async (method: string, params: object = {}) => {
-    try {
-      const result = await call<{ errors?: { id: string; error: string }[] } | null>(method, params);
-      if (result?.errors?.[0]) fail(result.errors[0].error);
-    } catch (error) {
-      fail(error);
-    }
-    await refresh();
-  };
-
-  const add = () => {
-    const map = defaultMap ?? snapshot?.maps[0]?.id;
-    if (!map) return;
-    const used = devices.filter((device) => device.config.port === 5020).map((device) => device.config.unitId);
-    const unitId = Array.from({ length: 247 }, (_, index) => index + 1).find((unit) => !used.includes(unit)) ?? 1;
-    setEditing({ create: true, device: { id: '', name: snapshot?.maps.find((other) => other.id === map)?.name ?? map, map, host: '127.0.0.1', port: 5020, unitId } });
-  };
-
-  const running = devices.some((device) => device.running);
-  const frozen = devices.some((device) => device.running) && devices.every((device) => !device.running || device.frozen);
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-        <Button size="sm" disabled={!snapshot?.maps.length} onClick={add}>
-          <PlusIcon />
-          {t('기기 추가', 'Add device')}
-        </Button>
-        <Button size="sm" variant="outline" disabled={devices.every((device) => device.running)} onClick={() => void act('start_all')}>
-          <PlayIcon />
-          {t('모두 실행', 'Start all')}
-        </Button>
-        <Button size="sm" variant="outline" disabled={!running} onClick={() => void act('stop_all')}>
-          <SquareIcon />
-          {t('모두 정지', 'Stop all')}
-        </Button>
-        <label className="ml-auto flex items-center gap-2 text-[13px]">
-          <Switch checked={frozen} disabled={!running} onCheckedChange={(on) => void act(on ? 'freeze_values' : 'unfreeze_values')} />
-          {t('모든 값 멈추기', 'Freeze all values')}
-        </label>
-      </div>
+    <div className="@container flex h-full flex-col">
       {snapshot?.devicesError && (
         <div className="p-3">
           <Note tone="error">workspace.yaml: {snapshot.devicesError}</Note>
         </div>
       )}
-      {devices.length === 0 ? (
-        <Empty title={t('아직 기기가 없습니다', 'No devices yet')}>{t('맵을 골라 기기를 추가하면 Modbus TCP 로 접속할 수 있습니다.', 'Add a device for a map and it answers over Modbus TCP.')}</Empty>
+      {!server ? (
+        <Empty title={t('아직 서버가 없습니다', 'No devices yet')}>
+          <StartHint map={map} />
+          {map && snapshot && (
+            <div className="flex gap-2">
+              <StartServer key={map.id} map={map} snapshot={snapshot} protocols={protocols} wanted={wanted} refresh={refresh} fail={fail} onSetup={setup} />
+              <Button variant="outline" onClick={setup}>
+                {t('접속 설정 정하기', 'Choose the connection settings')}
+              </Button>
+            </div>
+          )}
+        </Empty>
       ) : (
-        <div className="flex min-h-0 flex-1">
-          <ul className="w-[46%] min-w-80 overflow-auto border-r" aria-label={t('기기', 'Devices')}>
-            {devices.map((device) => {
-              const { config } = device;
-              return (
-                <li key={config.id} className={cn('flex items-center gap-2 border-b px-3 py-1.5', current === device && 'bg-muted/60')}>
-                  <button className="min-w-0 flex-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setSelected(config.id)}>
-                    <span className="flex items-baseline gap-2 text-[13px]">
-                      <span className="truncate font-medium">{config.name}</span>
-                      <span className={cn('shrink-0 text-xs', device.running ? 'text-success' : 'text-muted-foreground')}>
-                        {device.running ? (device.frozen ? t('실행 중 · 값 멈춤', 'Running · frozen') : t('실행 중', 'Running')) : t('정지', 'Stopped')}
-                      </span>
-                    </span>
-                    <span className="block truncate font-mono text-xs text-muted-foreground">
-                      {config.host}:{config.port} · unit {config.unitId} · {config.map}
-                    </span>
-                    {device.note && <span className="block text-xs text-destructive">{explain(device.note, language)}</span>}
-                  </button>
-                  <Button
-                    size="icon-sm"
-                    variant="outline"
-                    aria-label={device.running ? t(`${config.name} 정지`, `Stop ${config.name}`) : t(`${config.name} 실행`, `Start ${config.name}`)}
-                    onClick={() => void act(device.running ? 'stop_device' : 'start_device', { id: config.id })}
-                  >
-                    {device.running ? <SquareIcon /> : <PlayIcon />}
-                  </Button>
-                  <Button size="icon-sm" variant="ghost" aria-label={t(`${config.name} 설정`, `Edit ${config.name}`)} onClick={() => setEditing({ create: false, device: config })}>
-                    <PencilIcon />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t(`${config.name} 삭제`, `Delete ${config.name}`)}
-                    onClick={() =>
-                      ask({
-                        title: t(`${config.name} 을(를) 삭제할까요?`, `Delete ${config.name}?`),
-                        body: t('기기만 지웁니다. 맵은 남습니다.', 'Only the device is removed. The map stays.'),
-                        action: t('삭제', 'Delete'),
-                        run: () => void act('delete_device', { id: config.id }),
-                      })
-                    }
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="min-w-0 flex-1 overflow-auto p-3">{current && <Values key={current.config.id} device={current} fail={fail} />}</div>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 @3xl:flex-row">
+          <Details
+            key={server.config.id}
+            device={server}
+            map={snapshot?.maps.find((other) => other.id === server.config.map)}
+            rev={revisionOf(snapshot?.maps ?? [], server.config.map)}
+            refresh={refresh}
+            fail={fail}
+            onEdit={() => setForm({ create: false, device: server.config })}
+            onDelete={() =>
+              ask({
+                title: t('{0} 을(를) 삭제할까요?', 'Delete {0}?', [server.config.name]),
+                body: t('서버만 지웁니다. 맵은 남습니다.', 'Only the device is removed. The map stays.'),
+                action: t('삭제', 'Delete'),
+                run: () => void call('delete_device', { id: server.config.id }).catch(fail).then(refresh),
+              })
+            }
+          />
+          <section className="panel flex min-h-0 min-w-0 flex-1 flex-col @3xl:flex-3" aria-label={t('요청 로그', 'Request log')}>
+            <Log key={server.config.id} title={t('요청 로그', 'Request log')} who={who} server={server} total={total} fail={fail} />
+          </section>
         </div>
       )}
-      <DeviceDialog
-        key={editing ? `${editing.device.id}:${editing.create}` : 'closed'}
-        editing={editing}
-        snapshot={snapshot}
-        onClose={() => setEditing(null)}
-        onSaved={(id) => {
-          setEditing(null);
-          setSelected(id);
-          void refresh();
-        }}
-      />
+      {form && (
+        <DeviceForm
+          initial={form.device}
+          create={form.create}
+          snapshot={snapshot}
+          onClose={() => setForm(null)}
+          onSaved={({ id }) => {
+            setForm(null);
+            onSelect(id);
+            void refresh();
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function Values({ device, fail }: { device: Device; fail: (error: unknown) => void }) {
-  const { t } = usePreferences();
+function Details({ device, map, rev, refresh, fail, onEdit, onDelete }: { device: Device; map: MapSummary | undefined; /** 기준 맵까지 이은 버전 */ rev: string; refresh: () => Promise<void>; fail: (error: unknown) => void; onEdit: () => void; onDelete: () => void }) {
+  const { t, language } = usePreferences();
+  const { config } = device;
+  const protocol = protocolOf(useProtocols(), config);
   const [points, setPoints] = useState<PointView[]>([]);
+  const [resolved, setResolved] = useState<BaseMap | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  // 이전 맵으로 실행 중이면 저장된 맵의 주소는 이 값의 주소가 아니다
+  const addresses: Record<string, string> = isStale(device) || !resolved ? {} : Object.fromEntries(resolved.points.map((point) => [point.name, point.at ?? formatAddress(point.area, point.address, resolved.notation)]));
   const [open, setOpen] = useState<string | null>(null);
-  usePoll(async () => setPoints((await call<{ points: PointView[] }>('read_points', { id: device.config.id })).points), 500, device.running);
-  if (!device.running) return <Empty title={t('실행하면 현재값이 보입니다', 'Start the device to see its values')} />;
+  const [search, setSearch] = useState('');
+  const [busy, setBusy] = useState(false);
+  usePoll(async () => setPoints((await call<{ points: PointView[] }>('read_points', { id: config.id })).points), 500, device.running);
+
+  useEffect(() => {
+    let current = true;
+    call<MapDetails>('get_map', { id: config.map }).then(
+      ({ resolved }) => current && resolved && setResolved(resolved),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [config.map, rev]);
+  const toggle = useCallback((name: string) => setOpen((open) => (open === name ? null : name)), []);
+  const act = async (method: string) => {
+    setBusy(true);
+    await call(method, { id: config.id }).catch(() => {});
+    await refresh();
+    setBusy(false);
+  };
+  const wanted = search.trim().toLowerCase();
+  const shown = wanted ? points.filter((point) => `${point.name} ${addresses[point.name] ?? ''}`.toLowerCase().includes(wanted)) : points;
+
   return (
-    <ul>
-      {points.map((point) => (
-        <li key={point.name} className="border-b py-1">
-          <button className="flex w-full items-baseline gap-3 rounded-sm text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open === point.name} onClick={() => setOpen(open === point.name ? null : point.name)}>
-            <span className="min-w-0 flex-1 truncate">
-              {point.name}
-              {point.held && <span className="text-xs text-warning"> · {t('고정됨', 'held')}</span>}
-            </span>
-            <span className="truncate font-mono tabular-nums">{point.text}</span>
-          </button>
-          {open === point.name && (
-            <div className="py-1.5">
-              <LiveValue device={device.config.id} view={point} fail={fail} />
-              {point.bits?.map((bit) => (
-                <div key={bit.name} className="mt-1 font-mono text-xs text-muted-foreground">
-                  {bit.name} = {bit.value} {bit.label}
-                </div>
-              ))}
+    <section className="panel flex min-h-0 min-w-0 flex-1 flex-col @3xl:flex-2" aria-label={config.name}>
+      <header className="flex shrink-0 flex-col">
+        <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-1.5">
+          <DeviceState device={device} />
+          <span className="text-xs text-muted-foreground">{protocol?.name ?? config.protocol}</span>
+          <div className="ms-auto -me-2 flex items-center">
+            <Button size="sm" variant="ghost" onClick={onEdit}>
+              {t('설정', 'Settings')}
+            </Button>
+            <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive" title={t('삭제', 'Delete')} aria-label={t('삭제', 'Delete')} onClick={onDelete}>
+              <Trash2Icon />
+            </Button>
+          </div>
+        </div>
+        {device.note && <div className="border-b px-4 py-2.5"><Note tone="error">{explain(device.note, language)}</Note></div>}
+        <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1.5 border-b px-4 py-2">
+          <Button size="sm" disabled={busy} variant={device.running ? 'outline' : 'default'} onClick={() => void act(device.running ? 'stop_device' : 'start_device')}>
+            {device.running ? <SquareIcon /> : <PlayIcon />}
+            {device.running ? t('정지', 'Stop') : t('실행', 'Start')}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setConnecting(true)}>
+            <CableIcon />
+            {t('접속 방법', 'How to connect')}
+          </Button>
+          <label className="flex items-center gap-2 text-[13px]">
+            <Switch checked={device.frozen} disabled={!device.running} onCheckedChange={(on) => void call(on ? 'freeze_values' : 'unfreeze_values', { device: config.id }).catch(fail).then(refresh)} />
+            {t('값 멈추기', 'Freeze values')}
+          </label>
+        </div>
+      </header>
+      {connecting && (
+        <ConnectDialog
+          device={device}
+          protocol={protocol}
+          map={resolved}
+          onEdit={() => {
+            setConnecting(false);
+            onEdit();
+          }}
+          onStart={() => void act('start_device')}
+          onClose={() => setConnecting(false)}
+        />
+      )}
+      {!device.running ? (
+        <Empty title={t('실행하면 현재값이 보입니다', 'Start the device to see its values')} />
+      ) : (
+        <>
+          {points.length > 12 && (
+            <div className="flex h-12 shrink-0 items-center border-b px-4">
+              <Input type="search" className="h-8" placeholder={t('항목이나 주소 찾기', 'Find a point or address')} aria-label={t('항목이나 주소 찾기', 'Find a point or address')} value={search} onChange={(event) => setSearch(event.target.value)} />
             </div>
           )}
-        </li>
-      ))}
-    </ul>
+          <ul className="min-h-0 flex-1 overflow-auto">
+            <li className={cn(VALUE_COLUMNS, 'caption sticky top-0 z-10 h-9 border-b bg-card font-medium')} aria-hidden>
+              <span className="truncate">{t('주소', 'Address')}</span>
+              <span className="truncate">{t('이름', 'Name')}</span>
+              <span className="truncate text-end">{t('현재값', 'Live value')}</span>
+            </li>
+            {shown.map((view) => (
+              <Value key={view.name} view={view} address={addresses[view.name]} device={config.id} open={open === view.name} onToggle={toggle} fail={fail} same={signature(view)} />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
-function DeviceDialog({ editing, snapshot, onClose, onSaved }: { editing: { device: DeviceConfig; create: boolean } | null; snapshot: Snapshot | null; onClose: () => void; onSaved: (id: string) => void }) {
-  const { t, language } = usePreferences();
-  const [device, setDevice] = useState(editing?.device);
-  const [text, setText] = useState({ port: '', unit: '' });
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (editing) setText({ port: String(editing.device.port), unit: String(editing.device.unitId) });
-  }, [editing]);
-  if (!editing || !device) return null;
-  const port = Number(text.port);
-  const unitId = Number(text.unit);
-  const portOk = Number.isInteger(port) && port > 0 && port < 65536;
-  const unitOk = text.unit.trim() !== '' && Number.isInteger(unitId) && unitId >= 0 && unitId <= 255;
-  const everyone = device.host !== '127.0.0.1' && device.host !== '::1';
-  const save = async () => {
-    try {
-      const id = editing.create ? slug(device.name, (id) => !!snapshot?.devices.some((other) => other.config.id === id), 'device') : device.id;
-      const saved = await call<{ device: DeviceConfig }>('save_device', { create: editing.create, device: { ...device, id, host: device.host.trim(), port, unitId } });
-      if (editing.create) await call('start_device', { id: saved.device.id }).catch(() => {});
-      onSaved(saved.device.id);
-    } catch (error) {
-      setError(explain(error, language));
-    }
-  };
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{editing.create ? t('기기 추가', 'Add device') : t('기기 설정', 'Device settings')}</DialogTitle>
-        </DialogHeader>
-        <form
-          id="device"
-          className="grid grid-cols-2 gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <Field label={t('이름', 'Name')} className="col-span-2">
-            <Input autoFocus value={device.name} onChange={(event) => setDevice({ ...device, name: event.target.value })} />
-          </Field>
-          <Field label={t('맵', 'Map')} className="col-span-2">
-            <Select value={device.map} onChange={(map) => setDevice({ ...device, map })} options={(snapshot?.maps ?? []).map((map) => ({ value: map.id, label: map.name }))} />
-          </Field>
-          <Field label={t('포트', 'Port')}>
-            <Input className="font-mono" value={text.port} aria-invalid={!portOk} onChange={(event) => setText({ ...text, port: event.target.value })} />
-          </Field>
-          <Field label={t('유닛 ID', 'Unit ID')}>
-            <Input className="font-mono" value={text.unit} aria-invalid={!unitOk} onChange={(event) => setText({ ...text, unit: event.target.value })} />
-          </Field>
-          <Field label={t('접속 범위', 'Who can connect')} hint={t('같은 포트의 기기에 함께 적용됩니다', 'Applies to every device on this port')} className="col-span-2">
-            <Select
-              value={everyone ? 'all' : 'local'}
-              onChange={(value) => setDevice({ ...device, host: value === 'all' ? '0.0.0.0' : '127.0.0.1' })}
-              options={[
-                { value: 'local', label: t('이 PC 에서만', 'This computer only') },
-                { value: 'all', label: t('같은 네트워크의 모든 장비', 'Every device on the network') },
-              ]}
-            />
-          </Field>
-          {everyone && (
-            <div className="col-span-2">
-              <Note>{t('Modbus 에는 인증이 없어 네트워크의 누구나 값을 읽고 쓸 수 있습니다.', 'Modbus has no login, so anyone on the network can read and write values.')}</Note>
-            </div>
-          )}
-        </form>
-        {error && <Note tone="error">{error}</Note>}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t('취소', 'Cancel')}
-          </Button>
-          <Button type="submit" form="device" disabled={!device.name.trim() || !portOk || !unitOk}>
-            {editing.create ? t('추가하고 실행', 'Add and start') : t('저장', 'Save')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
+const VALUE_COLUMNS = 'grid w-full grid-cols-[minmax(56px,104px)_minmax(70px,1fr)_minmax(64px,auto)] items-center gap-2.5 px-4';
+
+const signature = (view: PointView) => `${view.text}|${view.held}|${view.raw.join()}`;
+
+// 0.5초마다 새 목록이 오므로 값이 그대로인 행은 다시 그리지 않는다
+const Value = memo(
+  function Value({ view, address, device, open, onToggle, fail }: { view: PointView; address: string | undefined; device: string; open: boolean; onToggle: (name: string) => void; fail: (error: unknown) => void; same: string }) {
+    const { t } = usePreferences();
+    return (
+      <li className="border-b border-border/70 [contain-intrinsic-size:auto_36px] [content-visibility:auto]">
+        <button className={cn(VALUE_COLUMNS, 'h-9 text-start text-[13px] outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', open && 'picked')} aria-expanded={open} onClick={() => onToggle(view.name)}>
+          <span className="digits truncate text-muted-foreground" title={address}>{address}</span>
+          <span className="truncate font-medium">{view.name}</span>
+          <span className="flex min-w-0 items-center justify-end gap-1.5">
+            {view.held && (
+              <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-warning">
+                <LockIcon className="size-3" aria-hidden />
+                {t('고정', 'Held')}
+              </span>
+            )}
+            <span className="digits max-w-[180px] truncate">{view.text}</span>
+          </span>
+        </button>
+        {open && (
+          <div className="border-t border-border/70 bg-foreground/2 px-4 py-2.5">
+            <LiveValue device={device} view={view} fail={fail} />
+            {view.bits?.map((bit) => (
+              <div key={bit.name} className="mt-1 font-mono text-xs text-muted-foreground">
+                {bit.name} = {bit.value} {bit.label}
+              </div>
+            ))}
+          </div>
+        )}
+      </li>
+    );
+  },
+  (before, after) => before.same === after.same && before.open === after.open && before.address === after.address && before.device === after.device,
+);

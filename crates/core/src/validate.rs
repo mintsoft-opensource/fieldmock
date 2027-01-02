@@ -50,7 +50,10 @@ pub fn validate(map: &Map) -> Vec<Issue> {
         }
         check_point(map, point, row, &mut issues);
     }
-    check_overlap(map, &mut issues);
+    // 다른 주소 체계의 주소와 겹침은 엔진이 프로토콜에 물어 검사한다
+    if map.is_modbus() {
+        check_overlap(map, &mut issues);
+    }
     issues
 }
 
@@ -58,6 +61,14 @@ fn check_point(map: &Map, point: &Point, row: usize, issues: &mut Vec<Issue>) {
     let name = &point.name;
     let before = issues.len();
     let mut add = |code, detail: String, message: String| issues.push(issue(code, vec![row], detail, format!("{name}: {message}")));
+    if map.is_modbus() != point.at.is_empty() {
+        let message = if map.is_modbus() {
+            "a Modbus point takes an area and an address, not a protocol address"
+        } else {
+            "the point needs an address"
+        };
+        add("at", String::new(), message.into());
+    }
     if point.area.is_bit() && point.data_type != DataType::Bool {
         add("bitArea", String::new(), "coils and discrete inputs hold bool points only".into());
     }
@@ -195,6 +206,7 @@ pub(crate) mod tests {
             schema: 1,
             id: "m".into(),
             name: "M".into(),
+            family: crate::MODBUS.into(),
             notation: Notation::Modicon,
             unmapped: Unmapped::Error,
             order: Order::Abcd,

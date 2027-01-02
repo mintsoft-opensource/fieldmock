@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use fieldmock_core::codec::decode;
+use fieldmock_core::codec::{decode, decode_with};
 use fieldmock_core::compare::{Cause, differences, guess, same};
 use fieldmock_core::{Point, Value};
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,7 @@ use serde_json::{Value as Json, json};
 
 use crate::client::{Client, Failure};
 use crate::engine::{Engine, Shared};
+use crate::protocol;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -173,17 +174,37 @@ impl Engine {
                 let expected: Vec<Value> = bank.map.points.iter().map(|point| bank.value(point)).collect();
                 (bank.map.clone(), expected)
             };
+            if map.family != reader.family {
+                return Err(format!(
+                    "map {} uses {} addresses, but {} runs a {} map",
+                    reader.id, reader.family, device.name, map.family
+                ));
+            }
+            // Modbus TCP 는 실제로 통신해 읽고, 나머지는 값 저장소를 읽는 쪽 맵의 주소와 타입으로 해석한다
+            let wire = device.protocol == protocol::DEFAULT;
             let mut client = Client::new(reachable(device.address()), device.unit_id, wait);
             let mut rows = Vec::new();
             for point in &reader.points {
                 let real = map.points.iter().zip(&expected).find(|(real, _)| real.name == point.name);
                 let mut row = Row::new(&point.name, Status::Unpaired);
-                let result = client.read(point.area, point.address, point.span() as u16).await;
-                let actual = result.as_ref().ok().map(|words| decode(&reader, point, words));
+                let result = if wire {
+                    client.read(point.area, point.address, point.span() as u16).await
+                } else {
+                    self.peek(&device.id, &reader, point)
+                };
+                // 태그형 주소는 값으로 오가므로 읽는 쪽의 바이트 순서가 결과를 바꾸지 않는다
+                let tag = (!wire && is_tag(&reader.family, point)).then(|| tagged(&map, point)).flatten();
+                let actual = result.as_ref().ok().map(|words| match tag {
+                    Some(real) => decode_with(point, map.order_of(real), words),
+                    None => decode(&reader, point, words),
+                });
                 row.actual = actual.as_ref().map(Value::to_string);
                 if let Some((real, expected)) = real {
                     row.expected = Some(expected.to_string());
                     row.causes = differences(&reader, point, &map, real);
+                    if tag.is_some() {
+                        row.causes.retain(|cause| cause.kind != "order");
+                    }
                     row.certain = true;
                     if let Some(actual) = &actual {
                         row.status = if same(real, expected, actual, None) {
@@ -199,6 +220,12 @@ impl Engine {
                     Ok(_) => {}
                     Err(Failure::Exception(code)) => {
                         row.detail.get_or_insert(format!("exception {code}"));
+                        if real.is_some() {
+                            row.status = Status::Exception;
+                        }
+                    }
+                    Err(Failure::Unmapped | Failure::WrongType | Failure::Status(_)) => {
+                        row.detail.get_or_insert("unmapped".into());
                         if real.is_some() {
                             row.status = Status::Exception;
                         }
@@ -228,6 +255,19 @@ impl Engine {
             reports.push(report(&device.id, &device.name, rows));
         }
         Ok(total(reports))
+    }
+
+    /// 읽는 쪽 맵의 항목 하나를 기기의 값 저장소에서 읽는다. 태그형 주소는 같은 주소의 항목을 찾는다.
+    fn peek(&self, id: &str, reader: &fieldmock_core::Map, point: &Point) -> Result<Vec<u16>, Failure> {
+        let state = self.shared.state();
+        let bank = state.banks.get(id).ok_or(Failure::Timeout)?;
+        let located = protocol::family(&reader.family).and_then(|(family, _)| family.locate(point).ok());
+        let words = match located {
+            Some(Some(slot)) => bank.words_for(point, slot),
+            Some(None) => tagged(&bank.map, point).and_then(|real| bank.window(real, 0)),
+            None => None,
+        };
+        words.ok_or(Failure::Unmapped)
     }
 
     pub(crate) fn compare_readings(&self, request: Compare) -> Result<Json, String> {
@@ -297,7 +337,9 @@ fn compare(bank: &crate::bank::Bank, point: &Point, actual: &Value, tolerance: O
     let mut row = Row::new(&point.name, Status::Match);
     if !same(point, &expected, actual, tolerance) {
         row.status = Status::Mismatch;
-        row.causes = guess(&bank.map, point, actual, |start, count| bank.registers(point.area, start, count));
+        row.causes = guess(&bank.map, point, actual, |start, _| {
+            bank.window(point, start as i64 - i64::from(point.address))
+        });
     }
     row.expected = Some(expected.to_string());
     row.actual = Some(actual.to_string());
@@ -338,11 +380,21 @@ fn parse(text: &str) -> Result<Vec<Reading>, String> {
 }
 
 /// 모든 주소로 연 포트(0.0.0.0)는 루프백으로 접속한다.
-fn reachable(address: SocketAddr) -> SocketAddr {
+pub(crate) fn reachable(address: SocketAddr) -> SocketAddr {
     let ip = match address.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
         ip => ip,
     };
     SocketAddr::new(ip, address.port())
+}
+
+fn is_tag(family: &str, point: &Point) -> bool {
+    protocol::family(family).is_some_and(|(family, _)| matches!(family.locate(point), Ok(None)))
+}
+
+/// 기기의 맵에서 같은 주소를 쓰는 항목
+fn tagged<'a>(map: &'a fieldmock_core::Map, point: &Point) -> Option<&'a Point> {
+    let at = protocol::canonical(&map.family, &point.at);
+    map.points.iter().find(|real| protocol::canonical(&map.family, &real.at) == at)
 }
