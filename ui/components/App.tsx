@@ -11,6 +11,7 @@ import { Editor } from '@/components/Editor';
 import { ImportDialog, NewMapDialog } from '@/components/dialogs';
 import { MapSettings } from '@/components/MapSettings';
 import { CliDialog } from '@/components/CliDialog';
+import { HelpDialog } from '@/components/HelpDialog';
 import { McpDialog } from '@/components/McpDialog';
 import { Sidebar } from '@/components/Sidebar';
 import { StartHint, StartServer } from '@/components/StartServer';
@@ -19,7 +20,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Variants } from '@/components/Variants';
 import { type AiCli, aiClis, appInfo, call, chooseWorkspace, type Info, openSample } from '@/lib/api';
 import { change, type Draft, isDirty, slug, startDraft } from '@/lib/edit';
-import { withKeys } from '@/lib/clip';
 import { isBroadcast, isStale, placeOf, protocolOf, revisionOf, rootOf, unitOf } from '@/lib/devices';
 import { readDrafts, writeDrafts } from '@/lib/drafts';
 import { type Language, LANGUAGES } from '@/lib/i18n';
@@ -30,7 +30,7 @@ import { type Protocol, ProtocolsProvider } from '@/lib/protocols';
 import { type BaseMap, type Client, isVariant, type MapDetails, type Point, type Snapshot } from '@/lib/types';
 
 type View = 'edit' | 'variants' | 'devices' | 'clients';
-type Dialogs = 'new' | 'import' | 'map' | 'mcp' | 'clis' | 'settings' | null;
+type Dialogs = 'new' | 'import' | 'map' | 'mcp' | 'clis' | 'settings' | 'help' | null;
 
 export function App() {
   const { t, language, theme, setLanguage, setTheme } = usePreferences();
@@ -312,8 +312,8 @@ export function App() {
     <ProtocolsProvider value={protocols}>
     <div className="flex h-screen flex-col">
       <div className="flex min-h-0 flex-1">
-        <Sidebar snapshot={snapshot} selected={selected} dirty={dirty.split(',')} onSelect={pick} onNew={() => setDialog('new')} onImport={() => setDialog('import')} onDelete={removeMap} onDuplicate={(id) => void duplicate(id)} onVariants={(id) => { pick(id); setView('variants'); }} workspace={workspace} onFolder={() => void openFolder(chooseWorkspace)} assistant={assistant} onAssistant={() => setAssistant(!assistant)} onMcp={() => setDialog('mcp')} onSettings={() => setDialog('settings')} />
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <Sidebar snapshot={snapshot} selected={selected} dirty={dirty.split(',')} onSelect={pick} onNew={() => setDialog('new')} onImport={() => setDialog('import')} onDelete={removeMap} onDuplicate={(id) => void duplicate(id)} onVariants={(id) => { pick(id); setView('variants'); }} workspace={workspace} onFolder={() => void openFolder(chooseWorkspace)} assistant={assistant} onAssistant={() => setAssistant(!assistant)} onMcp={() => setDialog('mcp')} onSettings={() => setDialog('settings')} onHelp={() => setDialog('help')} />
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {summary && (
             <header className="@container flex shrink-0 flex-col">
               <div data-tauri-drag-region className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 rtl:mac:pt-9">
@@ -444,14 +444,20 @@ export function App() {
             {/* 다른 화면을 다녀와도 보낸 명령과 응답이 남는다 */}
             {current && <Clients key={workspace} own={own} server={server} devices={devices} clients={list} shown={view === 'clients'} total={snapshot?.frames ?? 0} start={summary && snapshot && <><StartHint map={summary} /><StartServer key={summary.id} map={summary} snapshot={snapshot} protocols={protocols} wanted={root ? preferred[root] : undefined} refresh={refresh} fail={fail} onSetup={() => setView('devices')} /></>} onAllow={allowWrites} />}
           </div>
-          <footer role="status" className={cn('flex min-h-8 shrink-0 items-center gap-1.5 px-4 text-xs', message?.bad ? 'py-1 text-[13px] font-medium text-destructive' : 'text-muted-foreground')}>
-            <span className="min-w-0 flex-1 break-words">{message?.text ?? (view === 'edit' && draft ? withKeys(t('Ctrl/⌘+S 저장 · Ctrl/⌘+Z 되돌리기 · 스프레드시트에서 복사해 붙여넣기', 'Ctrl/⌘+S to save · Ctrl/⌘+Z to undo · paste rows from a spreadsheet')) : '')}</span>
-            {message?.bad && (
-              <button className="shrink-0 underline" onClick={() => setMessage(null)}>
-                {t('닫기', 'Dismiss')}
-              </button>
+          <div className="h-4 shrink-0" />
+          {/* 알릴 것이 있을 때만 떠서 화면이 밀리지 않는다 */}
+          <div role="status" className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center">
+            {message && (
+              <div className={cn('pointer-events-auto flex max-w-2xl min-w-0 items-center gap-3 rounded-xl border bg-popover px-4 py-2.5 text-[13px] shadow-float', message.bad && 'font-medium text-destructive')}>
+                <span className="min-w-0 break-words">{message.text}</span>
+                {message.bad && (
+                  <button className="shrink-0 underline" onClick={() => setMessage(null)}>
+                    {t('닫기', 'Dismiss')}
+                  </button>
+                )}
+              </div>
             )}
-          </footer>
+          </div>
         </main>
         {/* 닫아도 하던 일과 대화가 남는다 */}
         <Assistant key={workspace} open={assistant} map={summary} clis={clis} onOpen={openAssistant} onClose={() => setAssistant(false)} onClis={() => setDialog('clis')} refresh={refresh} />
@@ -494,6 +500,7 @@ export function App() {
         />
       )}
       {dialog === 'clis' && <CliDialog clis={clis ?? []} onLook={lookForClis} onMcp={() => setDialog('mcp')} onClose={() => setDialog(null)} />}
+      {dialog === 'help' && <HelpDialog onClose={() => setDialog(null)} />}
       {dialog === 'mcp' && <McpDialog onClose={() => setDialog(null)} info={info} />}
       <Dialog open={dialog === 'settings'} onOpenChange={(open) => !open && setDialog(null)}>
         <DialogContent>

@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { ChevronsUpDownIcon, CopyPlusIcon, FileUpIcon, FolderIcon, GitBranchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlugIcon, PlusIcon, Rows3Icon, SettingsIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
+import { ChevronsUpDownIcon, CircleHelpIcon, CopyPlusIcon, FileUpIcon, FolderIcon, GitBranchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlugIcon, PlusIcon, Rows3Icon, SettingsIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { RightClick } from '@/components/ui/context-menu';
@@ -27,6 +27,7 @@ export function Sidebar(props: {
   onAssistant: () => void;
   onMcp: () => void;
   onSettings: () => void;
+  onHelp: () => void;
 }) {
   const { t, language } = usePreferences();
   const { snapshot, selected, dirty } = props;
@@ -65,6 +66,7 @@ export function Sidebar(props: {
     { icon: <SparklesIcon />, label: t('AI에게 맡기기', 'Ask AI'), run: props.onAssistant, on: props.assistant },
     { icon: <PlugIcon />, label: t('다른 AI 앱 연결', 'Connect other AI apps'), run: props.onMcp },
     { icon: <SettingsIcon />, label: t('설정', 'Settings'), run: props.onSettings },
+    { icon: <CircleHelpIcon />, label: t('도움말', 'Help'), run: props.onHelp },
   ];
   const toggle = folded ? t('메뉴 펼치기', 'Expand menu') : t('메뉴 접기', 'Collapse menu');
 

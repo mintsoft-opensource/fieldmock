@@ -359,66 +359,60 @@ export function Editor(props: {
             ))}
           </div>
         )}
-        {editable && (
-          <>
-            {!asSheet && <Button size="sm" variant="outline" title={t('항목 추가', 'Add point')} aria-label={t('항목 추가', 'Add point')} onClick={add}>
-              <PlusIcon />
-              <span className="hidden @min-[880px]:inline">{t('항목 추가', 'Add point')}</span>
-            </Button>}
-            <Button size="sm" variant="ghost" disabled={!point} title={t('항목 삭제', 'Delete point')} aria-label={t('항목 삭제', 'Delete point')} onClick={remove}>
-              <Trash2Icon />
-              <span className="hidden @min-[880px]:inline">{t('항목 삭제', 'Delete point')}</span>
-            </Button>
-            {!asSheet && <Button size="sm" variant="ghost" disabled={map.points.length < 2} title={t('주소순 정렬', 'Sort by address')} aria-label={t('주소순 정렬', 'Sort by address')} onClick={() => update((map) => ({ ...map, points: sortPoints(map.points) }))}>
-              <ArrowDownNarrowWideIcon />
-              <span className="hidden @min-[1100px]:inline">{t('주소순 정렬', 'Sort by address')}</span>
-            </Button>}
-          </>
-        )}
+        <div className="relative flex w-48 shrink-0 items-center @min-[880px]:w-60" role="search">
+          <Input
+            ref={box}
+            type="search"
+            className={cn('h-8 w-full text-ellipsis', search && 'pe-[104px]')}
+            placeholder={t('항목이나 주소 찾기', 'Find a point or address')}
+            aria-label={t('항목이나 주소 찾기', 'Find a point or address')}
+            title={shortcut('F')}
+            value={search}
+            onChange={(event) => lookFor(event.target.value)}
+            onKeyDown={(event) => {
+              if (composing(event)) return;
+              if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                step(event.key === 'ArrowUp' || event.shiftKey ? -1 : 1);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                clearSearch();
+              }
+            }}
+          />
+          {search.trim() && found && (
+            <span className="absolute end-1 flex items-center">
+              <span role="status" className={cn('digits pe-1 text-xs', found.length ? 'text-muted-foreground' : 'text-destructive')} aria-label={found.length ? undefined : t('맞는 항목이 없습니다', 'No matching point')}>
+                {found.length ? `${stops!.indexOf(row) + 1}/${found.length}` : '0'}
+              </span>
+              <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('이전 결과', 'Previous result')} title={t('이전 결과', 'Previous result')} onClick={() => step(-1)}>
+                <ChevronUpIcon />
+              </Button>
+              <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('다음 결과', 'Next result')} title={t('다음 결과', 'Next result')} onClick={() => step(1)}>
+                <ChevronDownIcon />
+              </Button>
+            </span>
+          )}
+        </div>
         {running.length > 1 && live && (
           <label className="mx-1 flex items-center gap-2 text-xs text-muted-foreground">
             {t('현재값을 볼 서버', 'Live values from')}
             <Select className="w-40 text-foreground [&_select]:h-8" value={live.config.id} onChange={setSource} options={running.map(({ config }) => ({ value: config.id, label: config.name }))} />
           </label>
         )}
-        <div className="flex flex-[1_1_300px] items-center justify-end gap-1.5">
-          <div className="relative flex min-w-36 max-w-48 flex-1 items-center @min-[1100px]:max-w-60" role="search">
-            <Input
-              ref={box}
-              type="search"
-              className={cn('h-8 w-full text-ellipsis', search && 'pe-[104px]')}
-              placeholder={t('항목이나 주소 찾기', 'Find a point or address')}
-              aria-label={t('항목이나 주소 찾기', 'Find a point or address')}
-              title={shortcut('F')}
-              value={search}
-              onChange={(event) => lookFor(event.target.value)}
-              onKeyDown={(event) => {
-                if (composing(event)) return;
-                if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  step(event.key === 'ArrowUp' || event.shiftKey ? -1 : 1);
-                } else if (event.key === 'Escape') {
-                  event.preventDefault();
-                  clearSearch();
-                }
-              }}
-            />
-            {search.trim() && found && (
-              <span className="absolute end-1 flex items-center">
-                <span role="status" className={cn('digits pe-1 text-xs', found.length ? 'text-muted-foreground' : 'text-destructive')} aria-label={found.length ? undefined : t('맞는 항목이 없습니다', 'No matching point')}>
-                  {found.length ? `${stops!.indexOf(row) + 1}/${found.length}` : '0'}
-                </span>
-                <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('이전 결과', 'Previous result')} title={t('이전 결과', 'Previous result')} onClick={() => step(-1)}>
-                  <ChevronUpIcon />
-                </Button>
-                <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('다음 결과', 'Next result')} title={t('다음 결과', 'Next result')} onClick={() => step(1)}>
-                  <ChevronDownIcon />
-                </Button>
-              </span>
-            )}
-          </div>
+        <div className="ms-auto flex items-center gap-1.5">
           {editable ? (
             <>
+              {!asSheet && <Button variant="ghost" size="icon-sm" aria-label={t('항목 추가', 'Add point')} title={t('항목 추가', 'Add point')} onClick={add}>
+                <PlusIcon />
+              </Button>}
+              <Button variant="ghost" size="icon-sm" disabled={!point} aria-label={t('항목 삭제', 'Delete point')} title={t('항목 삭제', 'Delete point')} onClick={remove}>
+                <Trash2Icon />
+              </Button>
+              {!asSheet && <Button variant="ghost" size="icon-sm" disabled={map.points.length < 2} aria-label={t('주소순 정렬', 'Sort by address')} title={t('주소순 정렬', 'Sort by address')} onClick={() => update((map) => ({ ...map, points: sortPoints(map.points) }))}>
+                <ArrowDownNarrowWideIcon />
+              </Button>}
+              <span className="mx-1 h-4 w-px bg-border" aria-hidden />
               <Button variant="ghost" size="icon-sm" disabled={!draft.past.length} aria-label={t('되돌리기', 'Undo')} title={t('되돌리기', 'Undo')} onClick={() => onDraft(undo)}>
                 <Undo2Icon />
               </Button>
