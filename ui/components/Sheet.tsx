@@ -23,6 +23,8 @@ const FORMATS = ['value', 'dec', 'hex', 'bin'] as const;
 /** 여러 칸을 고르면 바로 채울 수 있게 보이는 타입 */
 const FILLS: DataType[] = ['uint16', 'int16', 'uint32', 'int32', 'float32', 'uint64', 'int64', 'float64'];
 const ROW = 46;
+/** 주소 열의 너비 */
+const HEAD = 68;
 const OVERSCAN = 4;
 
 /** 메모리를 스프레드시트처럼 주소 순서대로 보고 고친다. 서버가 켜져 있으면 기기의 값을, 아니면 맵의 값을 바꾼다. */
@@ -38,6 +40,7 @@ export function Sheet({
   onChange,
   onDuplicate,
   onEdit,
+  detailed,
   focusAfterMenu,
   say,
   fail,
@@ -56,9 +59,11 @@ export function Sheet({
   onChange: (edit: (map: BaseMap) => BaseMap) => void;
   /** 맵 전체를 복제한다 */
   onDuplicate: () => void;
-  /** 고른 항목을 서랍에서 고친다 */
+  /** 고른 항목을 상세 칸에서 고친다 */
   onEdit: () => void;
-  /** 메뉴를 닫고 초점을 받을 서랍의 칸 */
+  /** 상세 칸이 열려 있다. 항목의 타입과 순서는 거기에 있으므로 도구 줄에서 뺀다 */
+  detailed: boolean;
+  /** 메뉴를 닫고 초점을 받을 상세의 입력 칸 */
   focusAfterMenu: () => HTMLElement | null | undefined;
   say: (text: string) => void;
   fail: (error: unknown) => void;
@@ -93,10 +98,15 @@ export function Sheet({
   const bits = area === 'coil' || area === 'discrete';
   const raw = live && !bits ? format : 'value';
 
+  // 상세 칸을 열어 시트가 좁아져도 고른 칸이 보이게 한다
+  const sideways = useRef(() => {});
   useEffect(() => {
     const element = grid.current!;
     const measure = () => setView({ top: element.scrollTop, height: element.clientHeight });
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      measure();
+      sideways.current();
+    });
     observer.observe(element);
     element.addEventListener('scroll', measure, { passive: true });
     element.focus();
@@ -106,6 +116,16 @@ export function Sheet({
     };
   }, []);
 
+  const across = (address: number) => {
+    const element = grid.current!;
+    const cell = (element.scrollWidth - HEAD) / columns;
+    const left = (address % columns) * cell;
+    if (left < element.scrollLeft) element.scrollLeft = left;
+    else if (left + cell > element.scrollLeft + element.clientWidth - HEAD) element.scrollLeft = left + cell - element.clientWidth + HEAD;
+  };
+  useEffect(() => {
+    sideways.current = () => across(cursor);
+  });
   const reveal = (address: number, center = false) => {
     const element = grid.current!;
     const top = Math.floor(address / columns) * ROW;
@@ -113,6 +133,7 @@ export function Sheet({
     if (center) element.scrollTop = Math.max(0, top - ROW);
     else if (top < element.scrollTop) element.scrollTop = top;
     else if (top + ROW > element.scrollTop + room) element.scrollTop = top + ROW - room;
+    across(address);
   };
   const move = (address: number, extend = false, from = slots, center = false) => {
     const next = Math.max(0, Math.min(SPACE - 1, address));
@@ -631,7 +652,7 @@ export function Sheet({
             <span className="truncate text-xs text-muted-foreground">{editable ? t('빈 칸입니다. 값을 입력하면 항목이 만들어집니다', 'Empty. Type a value to create a point') : t('빈 칸입니다', 'Empty')}</span>
           )}
         </p>
-        {editable && !bits && here.length < 2 && (
+        {editable && !bits && here.length < 2 && !(detailed && here.length && !offer) && (
           <Select
             className="w-28 [&_select]:h-8"
             aria-label={t('타입', 'Type')}
@@ -644,7 +665,7 @@ export function Sheet({
             options={[...(here.length ? [] : [{ value: '' as const, label: t('자동', 'Auto') }]), ...TYPES.filter((type) => type !== 'bool').map((type) => ({ value: type, label: type }))]}
           />
         )}
-        {editable && here.length === 1 && ordered && (
+        {editable && here.length === 1 && ordered && !detailed && (
           <Select
             className="w-28 [&_select]:h-8"
             aria-label={t('순서', 'Order')}
