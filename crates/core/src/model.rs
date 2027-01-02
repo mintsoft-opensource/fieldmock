@@ -312,6 +312,12 @@ pub struct Map {
     pub schema: u32,
     pub id: String,
     pub name: String,
+    /// 사람이 적어 두는 메모
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// 맵을 만든 때(UTC, ISO 8601). 엔진이 적으며, 0.0.3 전에 만든 맵에는 없다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
     /// 주소 체계. 같은 체계의 프로토콜끼리 맵을 함께 쓴다(`modbus` 는 TCP·RTU·ASCII).
     #[serde(default = "modbus", skip_serializing_if = "is_modbus")]
     pub family: String,
@@ -353,6 +359,10 @@ pub struct Variant {
     pub schema: u32,
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
     pub base: String,
     pub ops: Vec<crate::variant::Op>,
 }
@@ -377,6 +387,27 @@ impl MapDoc {
         match self {
             MapDoc::Variant(variant) => &variant.name,
             MapDoc::Base(map) => &map.name,
+        }
+    }
+
+    pub fn description(&self) -> &str {
+        match self {
+            MapDoc::Variant(variant) => &variant.description,
+            MapDoc::Base(map) => &map.description,
+        }
+    }
+
+    pub fn created(&self) -> Option<&str> {
+        match self {
+            MapDoc::Variant(variant) => variant.created.as_deref(),
+            MapDoc::Base(map) => map.created.as_deref(),
+        }
+    }
+
+    pub fn set_created(&mut self, created: Option<String>) {
+        match self {
+            MapDoc::Variant(variant) => variant.created = created,
+            MapDoc::Base(map) => map.created = created,
         }
     }
 

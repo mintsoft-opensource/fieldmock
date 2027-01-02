@@ -10,6 +10,8 @@ use tokio::net::{TcpStream, UdpSocket, lookup_host};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 
 use crate::bank::Slot;
+use crate::fault::Act;
+use crate::fault::Kind::Silent;
 use crate::protocol::openprotocol::clock;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, endpoint_of, transport};
 use crate::workspace::DeviceConfig;
@@ -70,6 +72,7 @@ impl Protocol for Gb28181 {
                 &["Alarm.Priority", "Online", "Status"],
             )
             .note("SIP signalling of the 2016 edition only: REGISTER with MD5 digest authentication, keep-alive, answers to Catalog, DeviceInfo and DeviceStatus queries, and an alarm notification whenever Alarm.Priority changes to 1-4. Read only. No media streams (INVITE is refused), no playback, no PTZ, no subscriptions. Not checked against an independent platform")
+            .faults(&[Silent])
             .ready()
     }
 
@@ -429,6 +432,19 @@ impl<'a> Session<'a> {
             body.len(),
         )
         .into_bytes();
+        let act = if method == "MESSAGE" { self.ctx.holds_back() } else { Act::Pass };
+        if act.mutes() {
+            self.ctx.log(Record {
+                peer: self.peer.clone(),
+                device: self.ctx.only(|device, _| device.id.clone()),
+                request: &bytes,
+                summary,
+                unasked: true,
+                act,
+                ..Record::default()
+            });
+            return Ok(());
+        }
         self.link.send(&bytes).await.map_err(lost)?;
         let now = Instant::now();
         let wait = Duration::from_millis(500);

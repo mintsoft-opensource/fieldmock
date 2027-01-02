@@ -1466,8 +1466,9 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-app"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
+ "base64 0.22.1",
  "calamine",
  "encoding_rs",
  "fieldmock-cli",
@@ -1487,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-cli"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "clap",
  "fieldmock-engine",
@@ -1497,7 +1498,7 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "csv",
  "encoding_rs",
@@ -1508,16 +1509,19 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-engine"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "async-opcua",
  "axum",
+ "base64 0.22.1",
+ "calamine",
  "csv",
  "encoding_rs",
  "fieldmock-core",
  "prost",
  "quick-xml 0.43.0",
  "rand 0.9.5",
+ "rust_xlsxwriter",
  "rustdds",
  "serde",
  "serde_json",
@@ -3607,6 +3611,15 @@ dependencies = [
  "signature",
  "spki",
  "zeroize",
+]
+
+[[package]]
+name = "rust_xlsxwriter"
+version = "0.109.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "295b2102d77be68afa36938222dad797b9a7a238b3feb15ba28b4a6233c61382"
+dependencies = [
+ "zip",
 ]
 
 [[package]]

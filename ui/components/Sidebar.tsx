@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { ChevronsUpDownIcon, CopyPlusIcon, FileUpIcon, FolderIcon, GitBranchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlugIcon, PlusIcon, Rows3Icon, SettingsIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
+import { ChevronsUpDownIcon, CircleHelpIcon, CopyPlusIcon, FileUpIcon, FolderIcon, GitBranchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlugIcon, PlusIcon, Rows3Icon, SettingsIcon, SparklesIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { RightClick } from '@/components/ui/context-menu';
@@ -27,6 +27,7 @@ export function Sidebar(props: {
   onAssistant: () => void;
   onMcp: () => void;
   onSettings: () => void;
+  onHelp: () => void;
 }) {
   const { t, language } = usePreferences();
   const { snapshot, selected, dirty } = props;
@@ -38,11 +39,13 @@ export function Sidebar(props: {
     const fits = protocols.filter((protocol) => protocol.family === map.family);
     return (fits.find(({ id }) => id === own) ?? fits[0])?.name ?? map.family;
   };
+  const faulty = (id: string) => snapshot?.devices.some((device) => device.fault && device.config.map === id);
   const running = (id: string) => snapshot?.devices.filter((device) => device.running && device.config.map === id).length ?? 0;
   const [search, setSearch] = useState('');
   const [folded, setFolded] = useState(() => localStorage.getItem('sidebar') === 'off');
   const fold = (folded: boolean) => {
     setFolded(folded);
+    setSearch('');
     localStorage.setItem('sidebar', folded ? 'off' : 'on');
   };
 
@@ -57,13 +60,27 @@ export function Sidebar(props: {
     for (const map of maps) if (!map.base || !maps.some((other) => other.id === map.base)) add(map, 0);
     for (const map of maps) add(map, 0);
     const wanted = search.trim().toLowerCase();
-    return wanted ? out.filter(({ map }) => `${map.id} ${map.name}`.toLowerCase().includes(wanted)) : out;
+    return wanted ? out.filter(({ map }) => `${map.id} ${map.name} ${map.description}`.toLowerCase().includes(wanted)) : out;
   }, [snapshot, search]);
 
   const tools = [
     { icon: <SparklesIcon />, label: t('AI에게 맡기기', 'Ask AI'), run: props.onAssistant, on: props.assistant },
     { icon: <PlugIcon />, label: t('다른 AI 앱 연결', 'Connect other AI apps'), run: props.onMcp },
     { icon: <SettingsIcon />, label: t('설정', 'Settings'), run: props.onSettings },
+    { icon: <CircleHelpIcon />, label: t('도움말', 'Help'), run: props.onHelp },
+  ];
+  const entriesOf = (map: MapSummary) => [
+    { label: t('복제하기', 'Duplicate'), icon: <CopyPlusIcon />, disabled: !!map.error, run: () => props.onDuplicate(map.id) },
+    { label: t('바꿔서 복제', 'Duplicate with changes'), icon: <GitBranchIcon />, disabled: !!map.error, run: () => props.onVariants(map.id) },
+    null,
+    { label: t('맵 삭제', 'Delete map'), icon: <Trash2Icon />, danger: true, run: () => props.onDelete(map.id) },
+  ];
+  const runningText = (id: string) => (faulty(id) ? t('실행 중 · 장애 재현', 'Running · simulating a fault') : t('실행 중인 서버 {0}대', '{0} device(s) running', [running(id)]));
+  const about = (map: MapSummary) => (map.error ? explain(map.error, language) : map.issues ? t('문제 {0}개', '{0} problem(s)', [map.issues]) : t('항목 {0}개 · {1}', '{0} points · {1}', [map.points, kind(map)]));
+  const places = [
+    { icon: <FolderIcon className="text-primary" />, label: t('{0} — 다른 폴더 열기', '{0} — open another folder', [props.workspace]), run: props.onFolder },
+    { icon: <FileUpIcon />, label: t('파일에서 가져오기', 'Import from a file'), run: props.onImport },
+    { icon: <PlusIcon />, label: t('새 맵', 'New map'), run: props.onNew },
   ];
   const toggle = folded ? t('메뉴 펼치기', 'Expand menu') : t('메뉴 접기', 'Collapse menu');
 
@@ -71,8 +88,42 @@ export function Sidebar(props: {
   if (folded)
     return (
       <aside className="flex w-14 shrink-0 flex-col items-center border-e bg-rail mac:w-[84px]">
-        <div data-tauri-drag-region className="w-full flex-1" />
-        <div className="flex flex-col gap-1.5 pb-3">
+        <div data-tauri-drag-region className="h-2.5 w-full shrink-0 mac:h-14" />
+        <div className="flex shrink-0 flex-col gap-1.5 pb-2.5">
+          {places.map(({ icon, label, run }) => (
+            <Button key={label} size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={label} title={label} onClick={run}>
+              {icon}
+            </Button>
+          ))}
+        </div>
+        {/* 좁아서 이름의 앞 두 글자만 보인다. 전체 이름과 상태는 마우스를 올리면 나온다 */}
+        <ul className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-x-hidden overflow-y-auto border-t py-2.5 [scrollbar-width:none]" aria-label={t('맵', 'Map')}>
+          {rows.map(({ map }) => {
+            const bad = !!map.error || map.issues > 0;
+            const on = running(map.id) > 0;
+            const text = [map.name, about(map), on && runningText(map.id), dirty.includes(map.id) && t('저장 안 함', 'Unsaved')].filter(Boolean).join('\n');
+            return (
+              <RightClick key={map.id} render={<li />} entries={entriesOf(map)}>
+                <button
+                  className={cn('relative grid size-9 place-items-center rounded-lg text-xs font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', selected === map.id ? 'chosen' : 'bg-foreground/4 text-muted-foreground hover:bg-foreground/8 hover:text-foreground')}
+                  aria-current={selected === map.id}
+                  aria-label={text.replaceAll('\n', ', ')}
+                  title={text}
+                  onClick={() => props.onSelect(map.id)}
+                >
+                  {[...map.name.trim()].slice(0, 2).join('')}
+                  {bad || faulty(map.id) ? (
+                    <TriangleAlertIcon className={cn('absolute -end-1 -top-1 size-3', bad ? 'text-destructive' : 'text-warning')} aria-hidden />
+                  ) : (
+                    on && <span className="led absolute end-0.5 top-0.5 size-1.5 rounded-full text-success" aria-hidden />
+                  )}
+                  {dirty.includes(map.id) && <span className="absolute inset-x-2.5 bottom-1 h-0.5 rounded-full bg-warning" aria-hidden />}
+                </button>
+              </RightClick>
+            );
+          })}
+        </ul>
+        <div className="flex w-full shrink-0 flex-col items-center gap-1.5 border-t py-3">
           {tools.map(({ icon, label, run, on }) => (
             <Button key={label} size="icon-sm" variant="ghost" className="text-muted-foreground aria-pressed:chosen aria-pressed:[&_svg]:text-primary" aria-label={label} title={label} aria-pressed={on} onClick={run}>
               {icon}
@@ -98,7 +149,7 @@ export function Sidebar(props: {
         <span className="min-w-0 flex-1 truncate">{props.workspace.split(/[\\/]/).filter(Boolean).at(-1)}</span>
         <ChevronsUpDownIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       </button>
-        <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={t('CSV 가져오기', 'Import CSV')} title={t('CSV 가져오기', 'Import CSV')} onClick={props.onImport}>
+        <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={t('파일에서 가져오기', 'Import from a file')} title={t('파일에서 가져오기', 'Import from a file')} onClick={props.onImport}>
           <FileUpIcon />
         </Button>
         <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={t('새 맵', 'New map')} title={t('새 맵', 'New map')} onClick={props.onNew}>
@@ -115,12 +166,7 @@ export function Sidebar(props: {
           <RightClick
             key={map.id}
             render={<li />}
-            entries={[
-              { label: t('복제하기', 'Duplicate'), icon: <CopyPlusIcon />, disabled: !!map.error, run: () => props.onDuplicate(map.id) },
-              { label: t('바꿔서 복제', 'Duplicate with changes'), icon: <GitBranchIcon />, disabled: !!map.error, run: () => props.onVariants(map.id) },
-              null,
-              { label: t('맵 삭제', 'Delete map'), icon: <Trash2Icon />, danger: true, run: () => props.onDelete(map.id) },
-            ]}
+            entries={entriesOf(map)}
           >
             <button
               className={cn('flex w-full items-start gap-2.5 rounded-lg py-2 pe-2.5 text-start text-[13.5px] leading-[18px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', selected === map.id ? 'chosen' : 'text-muted-foreground hover:bg-foreground/4 hover:text-foreground')}
@@ -135,15 +181,15 @@ export function Sidebar(props: {
                   {map.name}
                 </span>
                 {running(map.id) > 0 && (
-                  <span className="digits flex shrink-0 items-center gap-1.5 text-xs font-medium text-success" title={t('실행 중인 서버 {0}대', '{0} device(s) running', [running(map.id)])}>
-                    <span className="led size-1.5 rounded-full" aria-hidden />
+                  <span className={cn('digits flex shrink-0 items-center gap-1.5 text-xs font-medium', faulty(map.id) ? 'text-warning' : 'text-success')} title={runningText(map.id)}>
+                    {faulty(map.id) ? <TriangleAlertIcon className="size-3" aria-hidden /> : <span className="led size-1.5 rounded-full" aria-hidden />}
                     {running(map.id)}
                   </span>
                 )}
               </span>
               {dirty.includes(map.id) && <span className="block text-xs font-medium text-warning">{t('저장 안 함', 'Unsaved')}</span>}
               <span className={cn('block truncate text-xs font-normal text-muted-foreground', (map.error || map.issues > 0) && 'text-destructive')}>
-                {map.error ? explain(map.error, language) : map.issues ? t('문제 {0}개', '{0} problem(s)', [map.issues]) : t('항목 {0}개 · {1}', '{0} points · {1}', [map.points, kind(map)])}
+                {about(map)}
               </span>
               </span>
             </button>

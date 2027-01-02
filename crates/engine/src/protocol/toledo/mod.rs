@@ -3,12 +3,13 @@
 use std::time::Duration;
 
 use fieldmock_core::{DataType, Point};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::time::{MissedTickBehavior, interval};
 
 use super::transport::{Stream, serve_stream};
 use super::{Context, Field, Meta, Protocol, Record, Starting, Support};
 use crate::bank::{Bank, Slot};
+use crate::fault::Kind;
 use crate::workspace::DeviceConfig;
 
 pub mod client;
@@ -32,6 +33,7 @@ impl Protocol for Toledo {
                 &["gross", "tare", "motion"],
             )
             .note("The 17 or 18 byte continuous output frame, sent to every connection or out of the serial port. The weight sent is gross minus tare, marked as net while tare is not zero. No command mode. Not checked against an independent client")
+            .faults(&[Kind::Silent, Kind::Close])
             .ready()
     }
 
@@ -82,8 +84,9 @@ async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::
                 let Some((device, (frame, summary))) = ctx.only(|device, bank| (device.id.clone(), frame(device, bank))) else {
                     continue;
                 };
-                stream.write_all(&frame).await?;
-                ctx.log(Record { peer: peer.clone(), device: Some(device), request: &frame, summary, unasked: true, ..Record::default() });
+                let act = ctx.holds_back();
+                ctx.log(Record { act, peer: peer.clone(), device: Some(device), request: &frame, summary, unasked: true, ..Record::default() });
+                act.send(&mut stream, &frame).await?;
             }
         }
     }

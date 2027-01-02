@@ -4,39 +4,40 @@ import { cn } from 'cn';
 import { SettingsIcon, TriangleAlertIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Assistant } from '@/components/Assistant';
-import { Confirm, CopyButton, Empty, Field, Note, type Question, Select, StateDot } from '@/components/common';
+import { Confirm, CopyButton, Empty, Note, type Question, Select, StateDot } from '@/components/common';
 import { Clients, useOwnClients } from '@/components/Clients';
 import { Devices } from '@/components/Devices';
 import { Editor } from '@/components/Editor';
 import { ImportDialog, NewMapDialog } from '@/components/dialogs';
 import { MapSettings } from '@/components/MapSettings';
 import { CliDialog } from '@/components/CliDialog';
+import { HelpDialog } from '@/components/HelpDialog';
 import { McpDialog } from '@/components/McpDialog';
+import { SettingsDialog } from '@/components/SettingsDialog';
 import { Sidebar } from '@/components/Sidebar';
 import { StartHint, StartServer } from '@/components/StartServer';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Variants } from '@/components/Variants';
 import { type AiCli, aiClis, appInfo, call, chooseWorkspace, type Info, openSample } from '@/lib/api';
 import { change, type Draft, isDirty, slug, startDraft } from '@/lib/edit';
-import { withKeys } from '@/lib/clip';
 import { isBroadcast, isStale, placeOf, protocolOf, revisionOf, rootOf, unitOf } from '@/lib/devices';
 import { readDrafts, writeDrafts } from '@/lib/drafts';
-import { type Language, LANGUAGES } from '@/lib/i18n';
 import { explain } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
+import { keepRunning, readResume, readRunning } from '@/lib/settings';
 import { type Protocol, ProtocolsProvider } from '@/lib/protocols';
 import { type BaseMap, type Client, isVariant, type MapDetails, type Point, type Snapshot } from '@/lib/types';
 
 type View = 'edit' | 'variants' | 'devices' | 'clients';
-type Dialogs = 'new' | 'import' | 'map' | 'mcp' | 'clis' | 'settings' | null;
+type Dialogs = 'new' | 'import' | 'map' | 'mcp' | 'clis' | 'settings' | 'help' | null;
 
 export function App() {
-  const { t, language, theme, setLanguage, setTheme } = usePreferences();
+  const { t, language } = usePreferences();
   const [info, setInfo] = useState<Info | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  /** 목록에서 고른 맵. 화면은 이 맵을 다 읽은 뒤에 한 번에 바꿔, 그사이 비어서 깜빡이지 않게 한다 */
+  const [picked, setPicked] = useState<string | null>(null);
   const [details, setDetails] = useState<MapDetails | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [view, setView] = useState<View>('edit');
@@ -48,6 +49,12 @@ export function App() {
   const [clis, setClis] = useState<AiCli[] | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
+  const [fixing, setFixing] = useState(false);
+  const endFixing = useCallback(() => setFixing(false), []);
+  const repair = () => {
+    setView('edit');
+    setFixing(true);
+  };
   const [question, setQuestion] = useState<Question | null>(null);
   const [protocols, setProtocols] = useState<Protocol[]>([]);
   const workspace = info?.workspace ?? null;
@@ -91,6 +98,24 @@ export function App() {
   }, [fail]);
   usePoll(refresh, 1000, workspace !== null);
 
+  // 켜 둔 서버를 폴더별로 기억한다. 지난번 것을 읽기 전에 덮어쓰지 않게 폴더를 연 뒤 한 번은 읽기만 한다
+  const resumed = useRef<string | null>(null);
+  // 폴더를 바꾸는 동안에는 새 폴더의 서버가 지금 폴더의 것으로 적히지 않게 한다
+  const switching = useRef(false);
+  const runningIds = snapshot?.devices.filter(({ running }) => running).map(({ config }) => config.id).join();
+  useEffect(() => {
+    if (!workspace || !snapshot || runningIds === undefined || switching.current) return;
+    if (resumed.current === workspace) {
+      keepRunning(workspace, runningIds ? runningIds.split(',') : []);
+      return;
+    }
+    resumed.current = workspace;
+    if (!readResume()) return;
+    const last = readRunning(workspace);
+    // 실행하지 못한 까닭은 서버 화면에 보인다
+    void Promise.allSettled(snapshot.devices.filter(({ config, running }) => !running && last.includes(config.id)).map(({ config }) => call('start_device', { id: config.id }))).then(refresh);
+  }, [workspace, !snapshot, runningIds, refresh]);
+
   const lookForClis = useCallback(async () => {
     try {
       setClis(await aiClis());
@@ -104,14 +129,17 @@ export function App() {
     if (assistant || dialog === 'clis') void lookForClis();
   }, [assistant, dialog, lookForClis]);
 
+  const shown = details?.map.id;
+  const selected = shown !== undefined && snapshot?.maps.some((map) => map.id === shown) ? shown : picked;
   const summary = snapshot?.maps.find((map) => map.id === selected) ?? null;
+  const missing = !snapshot?.maps.some((map) => map.id === picked);
   useEffect(() => {
-    if (!snapshot || summary) return;
+    if (!snapshot || !missing) return;
     const last = localStorage.getItem(`last:${workspace}`);
-    setSelected((snapshot.maps.find((map) => map.id === last) ?? snapshot.maps[0])?.id ?? null);
-  }, [snapshot, summary, workspace]);
+    setPicked((snapshot.maps.find((map) => map.id === last) ?? snapshot.maps[0])?.id ?? null);
+  }, [snapshot, missing, workspace]);
   const pick = (id: string) => {
-    setSelected(id);
+    setPicked(id);
     // 다른 맵을 고르면 기기도 그 맵을 따라간다
     setDevice(null);
     // 복제 화면은 맵의 메뉴로 연 동안만 보인다
@@ -119,7 +147,7 @@ export function App() {
     localStorage.setItem(`last:${workspace}`, id);
   };
 
-  const revision = useMemo(() => revisionOf(snapshot?.maps ?? [], selected), [snapshot, selected]);
+  const revision = useMemo(() => revisionOf(snapshot?.maps ?? [], picked), [snapshot, picked]);
 
   const latest = useRef(0);
   const load = useCallback(
@@ -137,15 +165,16 @@ export function App() {
           return draft && (isDirty(draft) || draft.rev === rev) ? drafts : { ...drafts, [id]: startDraft(map, rev) };
         });
       } catch (error) {
+        if (ticket === latest.current) setDetails(null);
         fail(error);
       }
     },
     [fail],
   );
   useEffect(() => {
-    if (selected && revision) void load(selected);
+    if (picked && revision) void load(picked);
     else setDetails(null);
-  }, [selected, revision, load]);
+  }, [picked, revision, load]);
 
   const dirty = useMemo(() => (snapshot?.maps ?? []).map((map) => map.id).filter((id) => drafts[id] && isDirty(drafts[id])).join(), [drafts, snapshot]);
   const tellDirty = useCallback(() => call('set_dirty', { ids: dirty ? dirty.split(',') : [] }), [dirty]);
@@ -190,9 +219,10 @@ export function App() {
   };
 
   const openFolder = async (open: () => Promise<string | null>) => {
+    switching.current = true;
     try {
       if (!(await open())) return;
-      setSelected(null);
+      setPicked(null);
       setDevice(null);
       setDetails(null);
       setSnapshot(null);
@@ -200,6 +230,8 @@ export function App() {
       enter(await appInfo());
     } catch (error) {
       fail(error);
+    } finally {
+      switching.current = false;
     }
   };
 
@@ -249,19 +281,37 @@ export function App() {
     }
   };
 
-  const removeMap = (id: string) =>
+  /** 엔진은 쓰이는 맵을 지우지 않으므로, 이 맵의 서버를 먼저 지우고 따라가던 복제본은 지금 내용으로 떼어 낸다 */
+  const removeMap = (id: string) => {
+    const servers = (snapshot?.devices ?? []).filter(({ config }) => config.map === id);
+    const copies = (snapshot?.maps ?? []).filter(({ base }) => base === id);
     setQuestion({
       title: t('맵을 삭제할까요?', 'Delete this map?'),
-      body: t('maps/{0}.yaml 파일을 지웁니다. 되돌릴 수 없습니다.', 'This removes maps/{0}.yaml and cannot be undone.', [id]),
+      body: [
+        t('maps/{0}.yaml 파일을 지웁니다. 되돌릴 수 없습니다.', 'This removes maps/{0}.yaml and cannot be undone.', [id]),
+        servers.length && t('이 맵의 서버도 함께 지웁니다: {0}.', 'Its server is deleted too: {0}.', [servers.map(({ config }) => config.name).join(', ')]),
+        copies.length && t('이 맵을 따라가던 복제본은 지금 내용 그대로 독립 맵이 됩니다: {0}.', 'Copies that follow this map become maps of their own with their current content: {0}.', [copies.map(({ name }) => name).join(', ')]),
+      ]
+        .filter(Boolean)
+        .join(' '),
       action: t('삭제', 'Delete'),
-      run: () =>
-        void call('delete_map', { id })
-          .then(() => {
-            setDrafts(({ [id]: _, ...rest }) => rest);
-            return refresh();
-          })
-          .catch(fail),
+      run: async () => {
+        try {
+          for (const copy of copies) {
+            const { resolved, rev, error } = await call<MapDetails>('get_map', { id: copy.id });
+            if (!resolved) throw new Error(error ?? copy.name);
+            await call('save_map', { map: resolved, expectedRev: rev });
+          }
+          for (const { config } of servers) await call('delete_device', { id: config.id });
+          await call('delete_map', { id });
+          setDrafts(({ [id]: _, ...rest }) => rest);
+        } catch (error) {
+          fail(error);
+        }
+        await refresh();
+      },
     });
+  };
 
   if (!info) return <Empty title={message?.text ?? ''} />;
   if (!workspace)
@@ -302,7 +352,7 @@ export function App() {
   ];
   const openDevice = (id: string) => {
     const map = devices.find((device) => device.config.id === id)?.config.map;
-    if (map && map !== selected) pick(map);
+    if (map && map !== picked) pick(map);
     setDevice(id);
     setView('devices');
   };
@@ -312,8 +362,8 @@ export function App() {
     <ProtocolsProvider value={protocols}>
     <div className="flex h-screen flex-col">
       <div className="flex min-h-0 flex-1">
-        <Sidebar snapshot={snapshot} selected={selected} dirty={dirty.split(',')} onSelect={pick} onNew={() => setDialog('new')} onImport={() => setDialog('import')} onDelete={removeMap} onDuplicate={(id) => void duplicate(id)} onVariants={(id) => { pick(id); setView('variants'); }} workspace={workspace} onFolder={() => void openFolder(chooseWorkspace)} assistant={assistant} onAssistant={() => setAssistant(!assistant)} onMcp={() => setDialog('mcp')} onSettings={() => setDialog('settings')} />
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <Sidebar snapshot={snapshot} selected={picked} dirty={dirty.split(',')} onSelect={pick} onNew={() => setDialog('new')} onImport={() => setDialog('import')} onDelete={removeMap} onDuplicate={(id) => void duplicate(id)} onVariants={(id) => { pick(id); setView('variants'); }} workspace={workspace} onFolder={() => void openFolder(chooseWorkspace)} assistant={assistant} onAssistant={() => setAssistant(!assistant)} onMcp={() => setDialog('mcp')} onSettings={() => setDialog('settings')} onHelp={() => setDialog('help')} />
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {summary && (
             <header className="@container flex shrink-0 flex-col">
               <div data-tauri-drag-region className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 rtl:mac:pt-9">
@@ -327,7 +377,7 @@ export function App() {
                   </span>
                 )}
                 {summary.issues > 0 && (
-                  <button className="flex items-center gap-1 rounded-sm text-xs font-medium text-destructive outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setView('edit')}>
+                  <button className="flex items-center gap-1 rounded-sm text-xs font-medium text-destructive outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={repair}>
                     <TriangleAlertIcon className="size-3" aria-hidden />
                     {t('문제 {0}개', '{0} problem(s)', [summary.issues])}
                   </button>
@@ -336,6 +386,11 @@ export function App() {
                   <button className="flex items-center gap-1 rounded-sm text-start text-xs font-medium text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openDevice(family.find(isStale)!.config.id)}>
                     <TriangleAlertIcon className="size-3" aria-hidden />
                     {t('서버 {0}대는 이전 맵으로 실행 중', '{0} device(s) still run the previous map', [outdated])}
+                  </button>
+                )}
+                {view === 'edit' && summary.description && (
+                  <button className="min-w-0 flex-1 basis-0 truncate rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" title={summary.description} onClick={() => setDialog('map')}>
+                    {summary.description}
                   </button>
                 )}
                 {serving && server && (
@@ -382,11 +437,11 @@ export function App() {
               <Empty title={snapshot?.maps.length === 0 ? t('첫 맵을 만들어 보세요', 'Create your first map') : ''}>
                 {snapshot?.maps.length === 0 && (
                   <>
-                    <p>{t('맵에는 기기가 가진 주소와 값을 적습니다. 직접 만들거나 규격서의 표를 CSV 로 가져올 수 있습니다.', 'A map lists the addresses and values of a device. Write one yourself or import the table of a datasheet as CSV.')}</p>
+                    <p>{t('맵에는 기기가 가진 주소와 값을 적습니다. 직접 만들거나 규격서의 표를 엑셀이나 CSV 로 가져올 수 있습니다.', 'A map lists the addresses and values of a device. Write one yourself or import the table of a datasheet from Excel or CSV.')}</p>
                     <div className="flex gap-2">
                       <Button onClick={() => setDialog('new')}>{t('새 맵', 'New map')}</Button>
                       <Button variant="outline" onClick={() => setDialog('import')}>
-                        {t('CSV 가져오기', 'Import CSV')}
+                        {t('파일에서 가져오기', 'Import from a file')}
                       </Button>
                     </div>
                   </>
@@ -406,6 +461,9 @@ export function App() {
                   setDrafts(({ [current.map.id]: _, ...rest }) => rest);
                   void load(current.map.id);
                 }}
+                fixing={fixing}
+                onFixing={endFixing}
+                onMapSettings={() => setDialog('map')}
                 onDetach={() =>
                   current.resolved &&
                   void call('save_map', { map: current.resolved, expectedRev: current.rev })
@@ -436,22 +494,29 @@ export function App() {
                   ask={setQuestion}
                   fail={fail}
                   onSelect={setDevice}
+                  onFix={repair}
                   who={own.who}
                   total={snapshot?.frames ?? 0}
                 />
               )
             )}
             {/* 다른 화면을 다녀와도 보낸 명령과 응답이 남는다 */}
-            {current && <Clients key={workspace} own={own} server={server} devices={devices} clients={list} shown={view === 'clients'} total={snapshot?.frames ?? 0} start={summary && snapshot && <><StartHint map={summary} /><StartServer key={summary.id} map={summary} snapshot={snapshot} protocols={protocols} wanted={root ? preferred[root] : undefined} refresh={refresh} fail={fail} onSetup={() => setView('devices')} /></>} onAllow={allowWrites} />}
+            {current && <Clients key={workspace} own={own} server={server} devices={devices} clients={list} shown={view === 'clients'} total={snapshot?.frames ?? 0} start={summary && snapshot && <><StartHint map={summary} onFix={repair} /><StartServer key={summary.id} map={summary} snapshot={snapshot} protocols={protocols} wanted={root ? preferred[root] : undefined} refresh={refresh} fail={fail} onSetup={() => setView('devices')} /></>} onAllow={allowWrites} />}
           </div>
-          <footer role="status" className={cn('flex min-h-8 shrink-0 items-center gap-1.5 px-4 text-xs', message?.bad ? 'py-1 text-[13px] font-medium text-destructive' : 'text-muted-foreground')}>
-            <span className="min-w-0 flex-1 break-words">{message?.text ?? (view === 'edit' && draft ? withKeys(t('Ctrl/⌘+S 저장 · Ctrl/⌘+Z 되돌리기 · 스프레드시트에서 복사해 붙여넣기', 'Ctrl/⌘+S to save · Ctrl/⌘+Z to undo · paste rows from a spreadsheet')) : '')}</span>
-            {message?.bad && (
-              <button className="shrink-0 underline" onClick={() => setMessage(null)}>
-                {t('닫기', 'Dismiss')}
-              </button>
+          <div className="h-4 shrink-0" />
+          {/* 알릴 것이 있을 때만 떠서 화면이 밀리지 않는다 */}
+          <div role="status" className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center">
+            {message && (
+              <div className={cn('pointer-events-auto flex max-w-2xl min-w-0 items-center gap-3 rounded-xl border bg-popover px-4 py-2.5 text-[13px] shadow-float', message.bad && 'font-medium text-destructive')}>
+                <span className="min-w-0 break-words">{message.text}</span>
+                {message.bad && (
+                  <button className="shrink-0 underline" onClick={() => setMessage(null)}>
+                    {t('닫기', 'Dismiss')}
+                  </button>
+                )}
+              </div>
             )}
-          </footer>
+          </div>
         </main>
         {/* 닫아도 하던 일과 대화가 남는다 */}
         <Assistant key={workspace} open={assistant} map={summary} clis={clis} onOpen={openAssistant} onClose={() => setAssistant(false)} onClis={() => setDialog('clis')} refresh={refresh} />
@@ -473,10 +538,12 @@ export function App() {
       />
       {dialog === 'map' && summary && (
         <MapSettings
-          id={summary.id}
+          key={summary.id}
+          summary={summary}
           map={draft?.map ?? current?.resolved ?? null}
           editable={!!draft}
-          savable={!!draft && isDirty(draft) && !stale}
+          dirty={!!draft && isDirty(draft)}
+          blocked={!!stale}
           onChange={(fields) => setDrafts((drafts) => (drafts[summary.id] ? { ...drafts, [summary.id]: change(drafts[summary.id]!, { ...drafts[summary.id]!.map, ...fields }) } : drafts))}
           onSave={() => {
             setDialog(null);
@@ -494,33 +561,20 @@ export function App() {
         />
       )}
       {dialog === 'clis' && <CliDialog clis={clis ?? []} onLook={lookForClis} onMcp={() => setDialog('mcp')} onClose={() => setDialog(null)} />}
+      {dialog === 'help' && <HelpDialog onClose={() => setDialog(null)} />}
       {dialog === 'mcp' && <McpDialog onClose={() => setDialog(null)} info={info} />}
-      <Dialog open={dialog === 'settings'} onOpenChange={(open) => !open && setDialog(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('설정', 'Settings')}</DialogTitle>
-          </DialogHeader>
-          <Field label={t('언어', 'Language')}>
-            <Select
-              value={language}
-              onChange={setLanguage}
-              options={Object.entries(LANGUAGES).map(([value, label]) => ({ value: value as Language, label }))}
-            />
-          </Field>
-          <Field label={t('테마', 'Theme')}>
-            <Select
-              value={theme}
-              onChange={setTheme}
-              options={[
-                { value: 'system', label: t('시스템 설정', 'System') },
-                { value: 'light', label: t('밝게', 'Light') },
-                { value: 'dark', label: t('어둡게', 'Dark') },
-              ]}
-            />
-          </Field>
-          <p className="digits text-xs text-muted-foreground">FieldMock {info.version}</p>
-        </DialogContent>
-      </Dialog>
+      {dialog === 'settings' && (
+        <SettingsDialog
+          info={info}
+          onClose={() => setDialog(null)}
+          onFolder={() => {
+            setDialog(null);
+            void openFolder(chooseWorkspace);
+          }}
+          onClis={() => setDialog('clis')}
+          fail={fail}
+        />
+      )}
       <Confirm question={question} onClose={() => setQuestion(null)} />
     </div>
     </ProtocolsProvider>

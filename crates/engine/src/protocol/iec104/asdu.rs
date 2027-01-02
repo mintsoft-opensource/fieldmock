@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fieldmock_core::{DataType, Point, Value};
 
 use crate::bank::Bank;
+use crate::fault::Want;
 
 const MAX_ASDU: usize = 249;
 const HEADER: usize = 6;
@@ -286,6 +287,27 @@ pub struct Answer {
 }
 
 /// 주국이 보낸 ASDU 하나를 처리한다.
+/// 값을 다루는 ASDU 인지. 시각 맞추기는 아니다
+pub fn want(asdu: &[u8]) -> Option<Want> {
+    match *asdu.first()? {
+        C_RD_NA_1 | C_IC_NA_1 => Some(Want::Read),
+        id => KINDS.iter().any(|kind| kind.command && kind.id == id).then_some(Want::Write),
+    }
+}
+
+/// 요청을 그대로 되돌리는 부정 응답
+pub fn deny(asdu: &[u8]) -> Answer {
+    let mut reply = asdu.to_vec();
+    if let Some(cause) = reply.get_mut(2) {
+        *cause = UNKNOWN_OBJECT | NEGATIVE | (*cause & 0x80);
+    }
+    Answer {
+        asdus: vec![reply],
+        refused: Some(UNKNOWN_OBJECT),
+        malformed: false,
+    }
+}
+
 pub fn handle(bank: &mut Bank, watch: &mut Watch, common: u16, asdu: &[u8]) -> Answer {
     let malformed = || Answer {
         malformed: true,

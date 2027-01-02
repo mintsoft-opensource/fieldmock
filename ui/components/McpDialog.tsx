@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { useState } from 'react';
-import { FormDialog, Snippet } from '@/components/common';
+import { FormDialog, Pages, Snippet } from '@/components/common';
 import { withKeys } from '@/lib/clip';
 import { Button } from '@/components/ui/button';
 import type { Info } from '@/lib/api';
@@ -105,36 +105,27 @@ export function McpDialog({ onClose, info }: { onClose: () => void; info: Info }
       onClose={onClose}
       footer={<Button onClick={onClose}>{t('닫기', 'Close')}</Button>}
     >
-      <div className="-mx-5 -my-4 grid min-h-0 flex-1 grid-cols-[176px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
-        <div className="flex flex-col gap-px overflow-y-auto border-e bg-card px-2 py-3" role="group" aria-label={t('쓰는 앱', 'Your app')}>
-          {clients.map(({ id, name }) => (
-            <button key={id} aria-pressed={id === chosen} className={cn('min-h-7 rounded-md px-2.5 py-1 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring', id === chosen ? 'bg-selection font-semibold text-primary' : 'font-medium hover:bg-foreground/6')} onClick={() => setChosen(id)}>
-              {name}
-            </button>
+      <Pages label={t('쓰는 앱', 'Your app')} pages={clients} chosen={chosen} onChoose={setChosen}>
+        <ol className="flex flex-col gap-4">
+          {client.steps.map(({ text, code }, index) => (
+            <li key={`${chosen}${index}`} className="flex gap-3 text-[13px] leading-5">
+              <span className="digits flex size-5 shrink-0 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold">{index + 1}</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <p>{text}</p>
+                {code && <Snippet text={code} />}
+              </div>
+            </li>
           ))}
-        </div>
-        <div key={chosen} className="flex min-w-0 flex-col gap-5 overflow-y-auto px-5 py-4">
-          <ol className="flex flex-col gap-4">
-            {client.steps.map(({ text, code }, index) => (
-              <li key={`${chosen}${index}`} className="flex gap-3 text-[13px] leading-5">
-                <span className="digits flex size-5 shrink-0 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold">{index + 1}</span>
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <p>{text}</p>
-                  {code && <Snippet text={code} />}
-                </div>
-              </li>
+        </ol>
+        <section className="flex flex-col gap-1.5 border-t pt-4 text-[13px]">
+          <h3 className="font-semibold">{t('연결한 다음 이렇게 말해 보세요', 'Then try asking')}</h3>
+          <ul className="flex flex-col gap-1 text-muted-foreground select-text">
+            {prompts.map((prompt) => (
+              <li key={prompt}>“{prompt}”</li>
             ))}
-          </ol>
-          <section className="flex flex-col gap-1.5 border-t pt-4 text-[13px]">
-            <h3 className="font-semibold">{t('연결한 다음 이렇게 말해 보세요', 'Then try asking')}</h3>
-            <ul className="flex flex-col gap-1 text-muted-foreground select-text">
-              {prompts.map((prompt) => (
-                <li key={prompt}>“{prompt}”</li>
-              ))}
-            </ul>
-          </section>
-        </div>
-      </div>
+          </ul>
+        </section>
+      </Pages>
     </FormDialog>
   );
 }

@@ -1,7 +1,7 @@
-# SunSpec 모델 1(공통), 701(교류 측정), 704(교류 제어), 714(직류 측정)의 배치. 100kW 양방향 변환기이고 10분마다 방전(+)과 충전(-)을 오간다
 schema: 1
 id: pcs
 name: PCS 예시 (SunSpec)
+description: "SunSpec 모델 1(공통), 701(교류 측정), 704(교류 제어), 714(직류 측정)의 배치. 100kW 양방향 변환기이고 10분마다 방전(+)과 충전(-)을 오간다"
 notation: zero
 unmapped: error
 order: ABCD

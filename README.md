@@ -4,7 +4,7 @@
 
 [한국어 안내](#한국어) · Apache-2.0 · Maintained by MintSoft
 
-> Version 0.0.2. Developed and tried on macOS. Windows and Linux are built and tested in CI only. It has not been tried with commercial SCADA software, with real serial ports, or next to the physical devices it imitates.
+> Version 0.0.3. Developed and tried on macOS. Windows and Linux are built and tested in CI only. It has not been tried with commercial SCADA software, with real serial ports, or next to the physical devices it imitates.
 
 ![Three devices compared with one map, each with the reason it is read wrong](assets/screenshot.png)
 
@@ -15,7 +15,8 @@
 - **Create variants in bulk.** Right-click a map, choose *Duplicate with changes*, then pick address shifts, byte orders, scales, types or areas and get every combination. A variant stores only its differences, so it follows changes to the base map.
 - **Run many devices at once**, of different protocols, on one port with different unit ids or on several ports. Saving a map updates running devices without a restart.
 - **Find out why values are wrong** with `fieldmock verify` or an AI. Compare a device with another map and get the reason for each point: address, area, type, byte order or scale. Modbus TCP devices are really read over the network; for the other protocols the two maps are compared. Or paste what your real collector read, and FieldMock looks for a likely cause.
-- **Import CSV** (UTF-8 or CP949) with a preview.
+- **Import Excel or CSV** (xlsx, xls, ods; CSV in UTF-8 or CP949) with a preview. It finds the table below title rows, and you can choose the sheet, the header row and the columns. **Export** a map to Excel or CSV from *Map settings*; an exported Excel file imports as the same map.
+- **Simulate faults.** While a server runs, make it reply late, not reply, reply with an error or drop the connection, for all requests or a share of them, and see whether your software copes. Each protocol offers only the faults it can really produce.
 - **See the traffic** next to the server and in the *Clients* tab, including requests to unit ids that no device answers.
 - **Simulate collectors.** Add simulators in the *Clients* tab. Each one opens its own Modbus TCP connection and keeps reading every point at the interval you choose.
 - **Let an AI do it.** *Ask AI* runs the AI CLI already on your computer (Claude Code, Codex, Gemini CLI, OpenCode and others, or one you add): attach or drop a datasheet (PDF, image, Excel, Word, zip or a folder) and have it build the map, create variants and check them. Other AI apps connect over MCP.
@@ -23,7 +24,7 @@
 - **25 languages**, including right-to-left Arabic. All except Korean and English are machine translated; corrections are welcome in `ui/lib/locales`.
 - **Use it in CI** from the command line. Maps are YAML files that belong in Git.
 
-Not in this version: Excel files, fault injection and recording.
+Not in this version: recording and replay.
 
 ## Protocols
 
@@ -110,6 +111,8 @@ Without `--workspace` it controls the folder open in the app. AI clients cannot 
 schema: 1
 id: acme-pm100
 name: ACME power meter PM100
+description: From the PM100 manual, page 42   # your notes
+created: 2027-01-02T09:00:00Z                # written by FieldMock
 notation: modicon      # how addresses are displayed
 unmapped: error        # or zero
 order: ABCD
@@ -154,6 +157,8 @@ tests/interop/run.sh target/debug/fieldmock   # independent clients, needs uv
 1. [Releases](https://github.com/mintsoft-opensource/fieldmock/releases)에서 내려받습니다. 코드 서명이 없어 macOS 에서는 앱을 응용 프로그램 폴더로 옮긴 뒤 `xattr -dr com.apple.quarantine /Applications/FieldMock.app` 을 한 번 실행해야 합니다.
 2. 앱에서 **예시로 시작**을 누르면 5020 포트에서 서버 여섯 대(전력량계, 온습도 센서, 태양광 인버터, PCS, BSS(배터리), ESS)가 실행됩니다. 뒤의 네 대는 공개 표준 SunSpec 배치를 따릅니다. 인버터는 10분을 하루로 보고 발전하고, 저장 장치는 10분마다 방전(+)과 충전(-)을 오갑니다. 출력 지령 같은 쓰기는 받아서 보관하지만 측정값을 바꾸지는 않습니다. 이미 쓰는 폴더에는 **새 맵**의 **내용**에서 골라 추가합니다. 주소는 제조사마다 다르므로 쓰는 인버터의 규격서에 맞춰 고치세요.
 3. **복제하기**를 누르면 맵이 그대로 복제됩니다. 맵 목록에서 오른쪽 클릭해 **바꿔서 복제**를 고르면 주소나 순서를 바꾼 복제본을 한꺼번에 만듭니다. 시트에서는 칸을 복사해 붙여넣을 수 있습니다.
+4. 규격서의 표가 엑셀이나 CSV 라면 맵 목록 위의 **파일에서 가져오기**로 읽습니다. 제목 줄 아래의 표를 알아서 찾고 시트·행·열은 바꿀 수 있습니다. **맵 설정**의 **내보내기**로 만든 엑셀 파일은 다시 가져오면 같은 맵이 됩니다.
+5. 서버 화면의 **장애**로 늦은 응답, 응답 없음, 오류 응답, 연결 끊기를 재현해 수집 프로그램이 견디는지 봅니다. 프로토콜마다 낼 수 있는 것만 나오고, 서버를 멈추면 사라집니다.
 
 직렬 포트로 띄우려면 서버 화면의 **설정**에서 프로토콜을 Modbus RTU 로, 방식을 직렬 포트로 바꾸고 목록에서 포트를 고릅니다. 라즈베리 파이의 GPIO 시리얼(8번 TX, 10번 RX 핀)은 `/dev/serial0` 으로 나옵니다. 먼저 `sudo raspi-config` 의 Interface Options, Serial Port 에서 로그인 셸은 끄고 하드웨어는 켠 뒤 재부팅하세요. 핀은 3.3V 라서 RS-232·RS-485 에는 변환기가 필요합니다. 클라이언트 화면의 명령 보내기와 시뮬레이터도 직렬 포트로 접속합니다. 서버의 포트와 케이블로 이어진 다른 포트를 고르거나, 서버를 정지하고 그 포트를 골라 연결된 실제 기기를 같은 맵으로 읽습니다. 명령 보내기와 시뮬레이터는 31개 프로토콜 모두에서 됩니다. OPC UA 는 암호화 없이 익명으로, EtherNet/IP 는 Logix 태그로 접속하고, FANUC FOCAS2·DDS·GB/T 28181·MTConnect 는 읽기만 됩니다. Open Protocol 은 마지막 조임 결과를 보이고 파라미터 세트만 쓸 수 있습니다. 기기가 먼저 접속하는 DL/T 698.45, Q/GDW 1376.1, SL 651, GB/T 28181 은 앱이 그 주소를 열어 로그인과 보고에 답하며 읽습니다. 실제 라즈베리 파이에서는 아직 확인하지 않았습니다.
 

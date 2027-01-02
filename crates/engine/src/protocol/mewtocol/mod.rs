@@ -7,6 +7,7 @@ use super::modbus::rtu::framing::{Framer, Item, Step, log_junk};
 use super::transport::{Stream, serve_stream};
 use super::{Context, Meta, Protocol, Record, Starting, Support};
 use crate::bank::{Bank, Fault, Slot};
+use crate::fault::{Act, Kind, Later, Want};
 
 pub(crate) mod client;
 
@@ -45,6 +46,7 @@ impl Protocol for Mewtocol {
             )
             .order("CDAB")
             .note("RD, WD, RCS, WCS, RCC, WCC and RT with BCC, with % and < headers. RT always reports a PLC in RUN mode without errors. No timers, counters, monitoring or program transfer. Writes are not checked against an independent client")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -129,17 +131,25 @@ fn place(at: &str) -> Result<Place, String> {
 
 async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::io::Result<()> {
     let mut framer = Framer::new(&ctx, parse);
-    while let Some(item) = framer.next(&mut stream).await? {
+    let mut later = Later::default();
+    loop {
+        let item = tokio::select! {
+            item = framer.next(&mut stream) => item?,
+            reply = later.due() => {
+                stream.write_all(&reply).await?;
+                continue;
+            }
+        };
+        let Some(item) = item else { return Ok(()) };
         match item {
             Item::Junk(junk) => log_junk(&ctx, &peer, &junk),
             Item::Frame(frame) => {
-                if let Some(reply) = answer(&ctx, &peer, &frame) {
-                    stream.write_all(&reply).await?;
+                if let Some((reply, act)) = answer(&ctx, &peer, &frame) {
+                    later.send(act, &mut stream, reply).await?;
                 }
             }
         }
     }
-    Ok(())
 }
 
 /// 머리 글자에서 CR 까지
@@ -164,7 +174,7 @@ fn bcc(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0, |sum, byte| sum ^ byte)
 }
 
-fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
+fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<(Vec<u8>, Act)> {
     // 머리 1, 국번 2, `#`, 명령, BCC 2, CR
     let text = std::str::from_utf8(frame).ok().filter(|text| text.is_ascii() && text.len() >= 7);
     let parts = text.and_then(|text| {
@@ -192,9 +202,15 @@ fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
         summary: command.trim_start_matches('#').chars().take(40).collect(),
         ..Record::default()
     };
-    let answered = ctx.with(
+    let answered = ctx.ask(
         // EE 는 국번을 모를 때 쓰는, 직접 이어진 PLC 다
         |device| station == "EE" || wanted == Some(device.unit_id),
+        match command.as_bytes() {
+            [b'#', b'R', b'T', ..] => None,
+            [b'#', b'R', ..] => Some(Want::Read),
+            [b'#', b'W', ..] => Some(Want::Write),
+            _ => None,
+        },
         |device, bank| {
             let result = if check != "**" && check != format!("{:02X}", bcc(body.as_bytes())) {
                 Err(BCC)
@@ -213,18 +229,19 @@ fn answer(ctx: &Context, peer: &str, frame: &[u8]) -> Option<Vec<u8>> {
             (device.id.clone(), reply, error)
         },
     );
-    let Some((device, reply, error)) = answered else {
+    let Some(((device, reply, error), act)) = answered else {
         record.problem = Some("unknownUnit");
         ctx.log(record);
         return None;
     };
     ctx.log(Record {
+        act,
         device: Some(device),
         response: Some(&reply),
         exception: error,
         ..record
     });
-    Some(reply)
+    Some((reply, act))
 }
 
 fn refuse(fault: Fault) -> u8 {

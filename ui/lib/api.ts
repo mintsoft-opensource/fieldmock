@@ -10,8 +10,15 @@ export interface Info {
 export const call = <T>(method: string, params: object = {}) => invoke<T>('call', { method, params });
 export const appInfo = () => invoke<Info>('app_info');
 export const chooseWorkspace = () => invoke<string | null>('choose_workspace');
+export const setZoom = (factor: number) => invoke<void>('set_zoom', { factor });
+/** 작업 폴더를 파일 관리자로, 나머지는 브라우저로 연다 */
+export const show = (what: 'folder' | 'releases' | 'licenses') => invoke<void>('show', { what });
 export const openSample = () => invoke<string>('open_sample');
 export const chooseFiles = () => invoke<string[]>('choose_files');
+/** 끌어다 놓은 엑셀이나 CSV 의 내용. data 는 Base64 다 */
+export const readTable = (path: string) => invoke<{ name: string; data: string }>('read_table', { path });
+/** 저장할 곳을 물어 저장한다. 취소하면 null 이다 */
+export const saveFile = (name: string, data: string) => invoke<string | null>('save_file', { name, data });
 /** 창으로 파일을 끌어 오는 동안 true, 나가면 false, 놓으면 경로를 알린다 */
 export const watchDrops = (onOver: (over: boolean) => void, onDrop: (files: string[]) => void) =>
   getCurrentWebview().onDragDropEvent(({ payload }) => {

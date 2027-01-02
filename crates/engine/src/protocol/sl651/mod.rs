@@ -13,6 +13,8 @@ use super::dlt698::clock::{self, Moment, bcd};
 use super::dlt698::stream::{Piece, Splitter};
 use super::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, endpoint_of};
 use crate::bank::{Bank, Slot};
+use crate::fault::Act;
+use crate::fault::Kind::Silent;
 use crate::workspace::DeviceConfig;
 
 pub mod client;
@@ -62,6 +64,7 @@ impl Protocol for Sl651 {
                 &["39", "26", "20", "38"],
             )
             .note("Hex frames (7E7E) with CRC-16: keep-alive (2F), test (30), timed (32), additional (33) and hourly (34) reports with their confirmations, and the centre's queries 37 and 3A. No ASCII frames, multi-packet transfer (M3), images or remote settings. Not checked against an independent client")
+            .faults(&[Silent])
             .ready()
     }
 
@@ -367,8 +370,10 @@ fn name(function: u8) -> &'static str {
     }
 }
 
-async fn send(stream: &mut TcpStream, peer: &str, ctx: &Context, bytes: &[u8], note: &str) -> Io<()> {
-    stream.write_all(bytes).await?;
+/// 장애로 보내지 않았으면 거짓
+async fn send(stream: &mut TcpStream, peer: &str, ctx: &Context, bytes: &[u8], note: &str) -> Io<bool> {
+    let act = ctx.holds_back();
+    act.send(stream, bytes).await?;
     let function = bytes.get(10).copied().unwrap_or(0);
     ctx.log(Record {
         peer: peer.into(),
@@ -376,9 +381,10 @@ async fn send(stream: &mut TcpStream, peer: &str, ctx: &Context, bytes: &[u8], n
         request: bytes,
         unasked: true,
         summary: format!("{function:02X} {}{note}", name(function)),
+        act,
         ..Record::default()
     });
-    Ok(())
+    Ok(!act.mutes())
 }
 
 /// 접속 하나. 중심국이 EOT 로 끝내거나 확인이 세 번 없으면 돌아간다.
@@ -393,15 +399,21 @@ async fn serve(stream: &mut TcpStream, peer: &str, ctx: &Context, station: &mut 
                 }
                 pending.tries += 1;
                 pending.due = Instant::now() + PATIENCE;
-                send(stream, peer, ctx, &pending.bytes, " repeated").await?;
+                // 보내지 않은 것은 확인이 없는 횟수로 세지 않아 접속이 이어진다
+                if !send(stream, peer, ctx, &pending.bytes, " repeated").await? {
+                    pending.tries = 0;
+                }
             }
         } else {
             let bytes = ctx.only(|device, bank| match station.due(device, bank, clock::now(device)) {
                 Some(due) => station.report(device, bank, due),
                 None => station.keep_alive(device),
             });
-            if let Some(bytes) = bytes.ok_or(ErrorKind::NotFound)? {
-                send(stream, peer, ctx, &bytes, "").await?;
+            if let Some(bytes) = bytes.ok_or(ErrorKind::NotFound)?
+                && !send(stream, peer, ctx, &bytes, "").await?
+                && let Some(pending) = &mut station.pending
+            {
+                pending.tries = 0;
             }
         }
         let piece = tokio::select! {
@@ -463,8 +475,10 @@ fn receive(bytes: &[u8], peer: &str, ctx: &Context, station: &mut Station) -> (O
     record.device = known.flatten();
     record.problem = record.device.is_none().then_some("unknownUnit");
     record.response = reply.as_deref();
+    record.act = if reply.is_some() { ctx.holds_back() } else { Act::Pass };
+    let muted = record.act.mutes();
     ctx.log(record);
-    (reply, ended)
+    (reply.filter(|_| !muted), ended)
 }
 
 #[cfg(test)]

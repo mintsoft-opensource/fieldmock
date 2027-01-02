@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowDownNarrowWideIcon, ChevronDownIcon, ChevronUpIcon, ClipboardPasteIcon, CopyIcon, CopyPlusIcon, Grid3x3Icon, ListIcon, PanelRightIcon, PlusIcon, Redo2Icon, SaveIcon, SlidersHorizontalIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommitInput, Empty, Note, Select } from '@/components/common';
 import { areaName, Inspector, sourceText } from '@/components/Inspector';
 import { Sheet } from '@/components/Sheet';
@@ -15,7 +15,7 @@ import { type Clip, copyText, pasteText, recall, shortcut } from '@/lib/clip';
 import { change, type Draft, isBitArea, isDirty, isMultiWord, isNumeric, nextPoint, parsePaste, redo, sortPoints, tidyPoint, undo, uniqueName } from '@/lib/edit';
 import { findPoints } from '@/lib/find';
 import { composing } from '@/lib/keys';
-import { explain, issueText } from '@/lib/messages';
+import { explain, FIXES, issueName, issueText } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { duplicatePoints } from '@/lib/sheet';
 import type { Translate } from '@/lib/i18n';
@@ -26,13 +26,27 @@ import { type Area, AREAS, type BaseMap, type Device, type Issue, isVariant, typ
 
 // 행을 다시 그리지 않도록 열 구성은 문자열 하나로 넘긴다
 const COLUMNS = {
-  modbus: 'grid-cols-[70px_126px_minmax(96px,1.7fr)_minmax(104px,1fr)_76px_72px_70px_64px] min-[1100px]:grid-cols-[76px_126px_minmax(110px,1.7fr)_minmax(112px,1fr)_84px_80px_76px_68px]',
-  memory: 'grid-cols-[minmax(100px,1fr)_minmax(96px,1.7fr)_minmax(104px,1fr)_76px_72px_70px_64px] min-[1100px]:grid-cols-[minmax(110px,1fr)_minmax(110px,1.7fr)_minmax(112px,1fr)_84px_80px_76px_68px]',
-  tag: 'grid-cols-[minmax(140px,1.8fr)_minmax(100px,1.7fr)_minmax(104px,1fr)_76px_70px_64px] min-[1100px]:grid-cols-[minmax(170px,1.8fr)_minmax(110px,1.7fr)_minmax(112px,1fr)_84px_76px_68px]',
+  modbus: 'grid-cols-[70px_126px_minmax(96px,1.7fr)_minmax(104px,1fr)_76px_72px_70px_64px] @min-[780px]:grid-cols-[76px_126px_minmax(110px,1.7fr)_minmax(112px,1fr)_84px_80px_76px_68px]',
+  memory: 'grid-cols-[minmax(100px,1fr)_minmax(96px,1.7fr)_minmax(104px,1fr)_76px_72px_70px_64px] @min-[780px]:grid-cols-[minmax(110px,1fr)_minmax(110px,1.7fr)_minmax(112px,1fr)_84px_80px_76px_68px]',
+  tag: 'grid-cols-[minmax(140px,1.8fr)_minmax(100px,1.7fr)_minmax(104px,1fr)_76px_70px_64px] @min-[780px]:grid-cols-[minmax(170px,1.8fr)_minmax(110px,1.7fr)_minmax(112px,1fr)_84px_76px_68px]',
 };
 type Layout = keyof typeof COLUMNS;
 
+/** 서버의 값을 아직 읽지 않았다. 그동안은 값 생성 설정 대신 빈칸을 보인다 */
+const NONE: Record<string, PointView> = {};
+
+/** 상세 칸이 열려 목록이 좁아지면 상세에 있는 열(순서·배율·단위, 더 좁으면 영역)을 숨겨 가로로 스크롤하지 않게 한다 */
+const LEAN = {
+  modbus:
+    '@max-[692px]:grid-cols-[70px_110px_minmax(80px,1.7fr)_minmax(96px,1fr)_76px] @max-[692px]:[&>:nth-child(n+6)]:hidden @max-[460px]:grid-cols-[70px_minmax(80px,1.7fr)_minmax(96px,1fr)_76px] @max-[460px]:[&>:nth-child(2)]:hidden',
+  memory: '@max-[692px]:grid-cols-[minmax(84px,1fr)_minmax(80px,1.7fr)_minmax(96px,1fr)_76px] @max-[692px]:[&>:nth-child(n+5)]:hidden',
+  tag: '@max-[692px]:grid-cols-[minmax(84px,1.8fr)_minmax(80px,1.7fr)_minmax(96px,1fr)_76px] @max-[692px]:[&>:nth-child(n+5)]:hidden',
+};
+
 const ROW = 36;
+
+/** 행에서 초점을 받을 수 있는 칸. 좁아서 숨긴 열은 뺀다 */
+const cellsOf = (row: Element | null | undefined) => [...(row?.querySelectorAll<HTMLElement>('input:enabled, select:enabled') ?? [])].filter((cell) => cell.offsetParent);
 const OVERSCAN = 8;
 /** 시트 탭의 순서 */
 export const SHEETS: Area[] = ['holding', 'input', 'coil', 'discrete'];
@@ -48,6 +62,10 @@ export function Editor(props: {
   onDuplicate: () => void;
   onSave: (force: boolean) => void;
   onRevert: () => void;
+  /** 다른 화면에서 문제를 고치러 왔다 */
+  fixing: boolean;
+  onFixing: () => void;
+  onMapSettings: () => void;
   onDetach: () => void;
   say: (text: string) => void;
   fail: (error: unknown) => void;
@@ -71,7 +89,7 @@ export function Editor(props: {
     localStorage.setItem('sheet', sheet ? 'on' : 'off');
   };
   const [checked, setChecked] = useState<{ map: BaseMap; issues: Issue[] } | null>(null);
-  const [views, setViews] = useState<Record<string, PointView>>({});
+  const [views, setViews] = useState(NONE);
   const grid = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // 빈 맵에는 칸이 없어 바탕에 초점을 두어야 바로 붙여넣을 수 있다
@@ -85,7 +103,7 @@ export function Editor(props: {
     setDrawer(open);
     localStorage.setItem('details', open ? 'on' : 'off');
   };
-  // 메뉴가 닫히며 초점을 되돌릴 때 서랍의 이름 칸으로 보낸다
+  // 메뉴가 닫히며 초점을 되돌릴 때 상세 칸의 이름 칸으로 보낸다
   const naming = useRef(false);
   const editPoint = () => {
     naming.current = true;
@@ -155,7 +173,13 @@ export function Editor(props: {
   };
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.code !== 'KeyF' || document.querySelector('[role=dialog]')) return;
+      if (!(event.metaKey || event.ctrlKey) || document.querySelector('[role=dialog]')) return;
+      // 표 안에서 누른 것은 적던 칸을 먼저 반영하는 onKeyDown 이 맡는다
+      if (event.code === 'KeyS' && !frame.current?.contains(event.target as Node)) {
+        event.preventDefault();
+        document.getElementById('save-map')?.click();
+      }
+      if (event.code !== 'KeyF') return;
       event.preventDefault();
       box.current?.focus();
       box.current?.select();
@@ -180,6 +204,32 @@ export function Editor(props: {
     };
   }, [draft]);
   const issues = useMemo(() => (draft ? (checked?.issues ?? []) : details.issues), [draft, checked, details]);
+
+  const [all, setAll] = useState(false);
+  const fix = useRef<string[] | null>(null);
+  /** 문제가 있는 항목을 상세 칸에 열고 고칠 칸에 초점을 둔다. 항목이 아닌 맵의 문제는 맵 설정에서 고친다 */
+  const repair = (issue: Issue, at = issue.rows[0]) => {
+    if (at === undefined) return props.onMapSettings();
+    if (rows && !rows.includes(at)) clearSearch();
+    visit(at);
+    openDrawer(true);
+    fix.current = FIXES[issue.code] ?? [];
+  };
+  useEffect(() => {
+    if (!fix.current) return;
+    const fields = fix.current.map((name) => frame.current?.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-fix="${name}"] :is(input, select):enabled`));
+    fix.current = null;
+    const field = fields.find(Boolean);
+    field?.focus();
+    if (field instanceof HTMLInputElement) field.select();
+  });
+  const { fixing, onFixing } = props;
+  useEffect(() => {
+    // 편집 중인 맵은 검사가 끝나야 문제를 안다
+    if (!fixing || (draft && checked?.map !== draft.map)) return;
+    onFixing();
+    if (issues[0]) repair(issues[0]);
+  }, [fixing, draft, checked, issues]);
 
   const running = props.devices.filter((device) => device.running && device.config.map === details.map.id);
   const live = running.find((device) => device.config.id === source) ?? running[0];
@@ -223,10 +273,10 @@ export function Editor(props: {
 
   useEffect(() => {
     if (focusRow.current === null) return;
-    const cell = grid.current?.querySelector<HTMLInputElement>(`[data-row="${focusRow.current.row}"] [data-column="${focusRow.current.column}"]`);
+    const cell = focusRow.current.column === 'last' ? cellsOf(grid.current?.querySelector(`[data-row="${focusRow.current.row}"]`)).at(-1) : grid.current?.querySelector<HTMLInputElement>(`[data-row="${focusRow.current.row}"] [data-column="${focusRow.current.column}"]`);
     if (!cell) return;
     cell.focus();
-    cell.select();
+    if (cell instanceof HTMLInputElement) cell.select();
     focusRow.current = null;
   });
 
@@ -267,12 +317,12 @@ export function Editor(props: {
     } else if (command && event.code === 'KeyZ') {
       event.preventDefault();
       onDraft(event.shiftKey ? redo : undo);
-    } else if (event.key === 'Tab' && !command && input.dataset.column === (event.shiftKey ? 'address' : 'unit')) {
+    } else if (event.key === 'Tab' && !command && input.closest('[data-row]') && input === cellsOf(input.closest('[data-row]')).at(event.shiftKey ? 0 : -1)) {
       // 다음 행이 아직 그려지지 않았어도 표 밖으로 나가지 않게 한다
       const target = beside(event.shiftKey ? -1 : 1);
       if (target === undefined || target < 0 || target >= map!.points.length) return;
       event.preventDefault();
-      focusRow.current = { row: target, column: event.shiftKey ? 'unit' : 'address' };
+      focusRow.current = { row: target, column: event.shiftKey ? 'last' : 'address' };
       setRow(target);
       reveal(target);
     } else if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) && input.dataset.column && input instanceof HTMLInputElement) {
@@ -359,66 +409,60 @@ export function Editor(props: {
             ))}
           </div>
         )}
-        {editable && (
-          <>
-            {!asSheet && <Button size="sm" variant="outline" title={t('항목 추가', 'Add point')} aria-label={t('항목 추가', 'Add point')} onClick={add}>
-              <PlusIcon />
-              <span className="hidden @min-[880px]:inline">{t('항목 추가', 'Add point')}</span>
-            </Button>}
-            <Button size="sm" variant="ghost" disabled={!point} title={t('항목 삭제', 'Delete point')} aria-label={t('항목 삭제', 'Delete point')} onClick={remove}>
-              <Trash2Icon />
-              <span className="hidden @min-[880px]:inline">{t('항목 삭제', 'Delete point')}</span>
-            </Button>
-            {!asSheet && <Button size="sm" variant="ghost" disabled={map.points.length < 2} title={t('주소순 정렬', 'Sort by address')} aria-label={t('주소순 정렬', 'Sort by address')} onClick={() => update((map) => ({ ...map, points: sortPoints(map.points) }))}>
-              <ArrowDownNarrowWideIcon />
-              <span className="hidden @min-[1100px]:inline">{t('주소순 정렬', 'Sort by address')}</span>
-            </Button>}
-          </>
-        )}
+        <div className="relative flex w-48 shrink-0 items-center @min-[880px]:w-60" role="search">
+          <Input
+            ref={box}
+            type="search"
+            className={cn('h-8 w-full text-ellipsis', search && 'pe-[104px]')}
+            placeholder={t('항목이나 주소 찾기', 'Find a point or address')}
+            aria-label={t('항목이나 주소 찾기', 'Find a point or address')}
+            title={shortcut('F')}
+            value={search}
+            onChange={(event) => lookFor(event.target.value)}
+            onKeyDown={(event) => {
+              if (composing(event)) return;
+              if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                step(event.key === 'ArrowUp' || event.shiftKey ? -1 : 1);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                clearSearch();
+              }
+            }}
+          />
+          {search.trim() && found && (
+            <span className="absolute end-1 flex items-center">
+              <span role="status" className={cn('digits pe-1 text-xs', found.length ? 'text-muted-foreground' : 'text-destructive')} aria-label={found.length ? undefined : t('맞는 항목이 없습니다', 'No matching point')}>
+                {found.length ? `${stops!.indexOf(row) + 1}/${found.length}` : '0'}
+              </span>
+              <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('이전 결과', 'Previous result')} title={t('이전 결과', 'Previous result')} onClick={() => step(-1)}>
+                <ChevronUpIcon />
+              </Button>
+              <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('다음 결과', 'Next result')} title={t('다음 결과', 'Next result')} onClick={() => step(1)}>
+                <ChevronDownIcon />
+              </Button>
+            </span>
+          )}
+        </div>
         {running.length > 1 && live && (
           <label className="mx-1 flex items-center gap-2 text-xs text-muted-foreground">
             {t('현재값을 볼 서버', 'Live values from')}
             <Select className="w-40 text-foreground [&_select]:h-8" value={live.config.id} onChange={setSource} options={running.map(({ config }) => ({ value: config.id, label: config.name }))} />
           </label>
         )}
-        <div className="flex flex-[1_1_300px] items-center justify-end gap-1.5">
-          <div className="relative flex min-w-36 max-w-48 flex-1 items-center @min-[1100px]:max-w-60" role="search">
-            <Input
-              ref={box}
-              type="search"
-              className={cn('h-8 w-full text-ellipsis', search && 'pe-[104px]')}
-              placeholder={t('항목이나 주소 찾기', 'Find a point or address')}
-              aria-label={t('항목이나 주소 찾기', 'Find a point or address')}
-              title={shortcut('F')}
-              value={search}
-              onChange={(event) => lookFor(event.target.value)}
-              onKeyDown={(event) => {
-                if (composing(event)) return;
-                if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  step(event.key === 'ArrowUp' || event.shiftKey ? -1 : 1);
-                } else if (event.key === 'Escape') {
-                  event.preventDefault();
-                  clearSearch();
-                }
-              }}
-            />
-            {search.trim() && found && (
-              <span className="absolute end-1 flex items-center">
-                <span role="status" className={cn('digits pe-1 text-xs', found.length ? 'text-muted-foreground' : 'text-destructive')} aria-label={found.length ? undefined : t('맞는 항목이 없습니다', 'No matching point')}>
-                  {found.length ? `${stops!.indexOf(row) + 1}/${found.length}` : '0'}
-                </span>
-                <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('이전 결과', 'Previous result')} title={t('이전 결과', 'Previous result')} onClick={() => step(-1)}>
-                  <ChevronUpIcon />
-                </Button>
-                <Button size="icon-xs" variant="ghost" disabled={!found.length} aria-label={t('다음 결과', 'Next result')} title={t('다음 결과', 'Next result')} onClick={() => step(1)}>
-                  <ChevronDownIcon />
-                </Button>
-              </span>
-            )}
-          </div>
+        <div className="ms-auto flex items-center gap-1.5">
           {editable ? (
             <>
+              {!asSheet && <Button variant="ghost" size="icon-sm" aria-label={t('항목 추가', 'Add point')} title={t('항목 추가', 'Add point')} onClick={add}>
+                <PlusIcon />
+              </Button>}
+              <Button variant="ghost" size="icon-sm" disabled={!point} aria-label={t('항목 삭제', 'Delete point')} title={t('항목 삭제', 'Delete point')} onClick={remove}>
+                <Trash2Icon />
+              </Button>
+              {!asSheet && <Button variant="ghost" size="icon-sm" disabled={map.points.length < 2} aria-label={t('주소순 정렬', 'Sort by address')} title={t('주소순 정렬', 'Sort by address')} onClick={() => update((map) => ({ ...map, points: sortPoints(map.points) }))}>
+                <ArrowDownNarrowWideIcon />
+              </Button>}
+              <span className="mx-1 h-4 w-px bg-border" aria-hidden />
               <Button variant="ghost" size="icon-sm" disabled={!draft.past.length} aria-label={t('되돌리기', 'Undo')} title={t('되돌리기', 'Undo')} onClick={() => onDraft(undo)}>
                 <Undo2Icon />
               </Button>
@@ -470,30 +514,47 @@ export function Editor(props: {
         {issues.length > 0 && (
           <Note tone="error">
             {t('고치기 전에는 서버를 실행할 수 없습니다. ', 'Devices cannot run until this is fixed. ')}
-            {issues.slice(0, 3).map((issue, index) => (
-              <button key={index} className="me-2 text-start underline underline-offset-2" onClick={() => {
-                  const at = issue.rows[0];
-                  if (at === undefined) return;
-                  if (rows && !rows.includes(at)) clearSearch();
-                  visit(at);
-                }}>
-                {map.points[issue.rows[0] ?? -1]?.name} {issueText(issue, language)}
+            <ul className="mt-1 flex max-h-32 flex-col gap-0.5 overflow-y-auto">
+              {(all ? issues : issues.slice(0, 3)).map((issue, index) => (
+                <li key={index}>
+                  {issue.rows.length > 1 ? (
+                    <>
+                      {issueName(issue, language)}:{' '}
+                      {issue.rows.map((at, order) => (
+                        <Fragment key={at}>
+                          {order > 0 && ' · '}
+                          <button className={LINK} onClick={() => repair(issue, at)}>
+                            {map.points[at]?.name}
+                          </button>
+                        </Fragment>
+                      ))}
+                    </>
+                  ) : (
+                    <button className={LINK} onClick={() => repair(issue)}>
+                      {map.points[issue.rows[0] ?? -1]?.name} {issue.code === 'nameDuplicate' ? issueName(issue, language) : issueText(issue, language)}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {issues.length > 3 && !all && (
+              <button className={LINK} onClick={() => setAll(true)}>
+                {t('외 {0}개', 'and {0} more', [issues.length - 3])}
               </button>
-            ))}
-            {issues.length > 3 && t('외 {0}개', 'and {0} more', [issues.length - 3])}
+            )}
           </Note>
         )}
       </div>
 
       <div
-        className="relative flex min-h-0 flex-1 flex-col"
+        className={cn('grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3', drawer && 'grid-cols-[minmax(0,1fr)_280px] @min-[900px]:grid-cols-[minmax(0,1fr)_312px]')}
         onKeyDown={(event) => {
           // 칸에 적고 있거나 위에 뜬 창에서 누른 Esc 는 그쪽의 것이다
           if (event.key === 'Escape' && drawer && event.currentTarget.contains(event.target as Node) && !(event.target instanceof HTMLInputElement)) openDrawer(false);
         }}
       >
       {asSheet ? (
-        <Sheet map={map} found={found} saved={draft?.saved} selected={vacant ? null : row} editable={editable} live={live} views={views} onDuplicate={props.onDuplicate} onEdit={editPoint} focusAfterMenu={nameField} onSelect={(index) => { setVacant(index === null); if (index !== null) setRow(index); }} onChange={update} say={say} fail={props.fail} />
+        <Sheet map={map} found={found} saved={draft?.saved} selected={vacant ? null : row} editable={editable} live={live} views={views} onDuplicate={props.onDuplicate} onEdit={editPoint} detailed={drawer} focusAfterMenu={nameField} onSelect={(index) => { setVacant(index === null); if (index !== null) setRow(index); }} onChange={update} say={say} fail={props.fail} />
       ) : (
       <div className="panel flex min-h-0 min-w-0 flex-1 flex-col">
       <RightClick
@@ -509,7 +570,7 @@ export function Editor(props: {
           null,
           { label: t('맵 전체 복제하기', 'Duplicate the whole map'), icon: <CopyPlusIcon />, run: props.onDuplicate },
         ]}
-        className="min-h-0 flex-1 overflow-auto"
+        className="@container min-h-0 flex-1 overflow-auto"
         role="table"
         aria-label={t('항목', 'Points')}
       >
@@ -519,14 +580,14 @@ export function Editor(props: {
           </p>
         )}
         {found && !count && <p className="px-4 py-4 text-[13px] leading-5 text-muted-foreground">{t('맞는 항목이 없습니다', 'No matching point')}</p>}
-        <div role="row" className={cn('caption sticky top-0 z-10 grid h-9 min-w-[692px] min-[1100px]:min-w-[760px] items-center border-b bg-card px-[7px] font-medium', COLUMNS[layout])}>
+        <div role="row" className={cn('caption sticky top-0 z-10 grid h-9 items-center border-b bg-card px-[7px] font-medium', COLUMNS[layout], drawer ? LEAN[layout] : 'min-w-[692px]')}>
           {[t('주소', 'Address'), ...(modbus ? [t('영역', 'Area')] : []), t('이름', 'Name'), live ? t('현재값', 'Live value') : t('값 생성', 'Generated'), t('타입', 'Type'), ...(memory ? [t('순서', 'Order')] : []), t('배율', 'Scale'), t('단위', 'Unit')].map((label, index) => (
             <span key={index} role="columnheader" title={label} className={cn('truncate px-[9px]', index === (modbus ? 3 : 2) && 'pe-5 text-end')}>
               {label}
             </span>
           ))}
         </div>
-        <div className="relative min-w-[692px] min-[1100px]:min-w-[760px]" style={{ height: count * ROW }}>
+        <div className={cn('relative', !drawer && 'min-w-[692px]')} style={{ height: count * ROW }}>
           {shown.map((at) => [at, rows ? rows[at]! : at] as const).map(([at, index]) => (
             <Row
               // 밖에서 저장한 맵으로 바뀌면 적다 만 것이 다른 항목에 들어가지 않게 새로 그린다
@@ -536,10 +597,11 @@ export function Editor(props: {
               point={map.points[index]!}
               map={settings}
               layout={layout}
+              lean={drawer}
               selected={index === row}
               editable={editable}
               problem={badRows.get(index)}
-              text={live ? views[map.points[index]!.name]?.text : undefined}
+              text={live ? (views[map.points[index]!.name]?.text ?? (views === NONE ? '' : undefined)) : undefined}
               onSelect={select}
               onChange={setPoint}
               onReject={reject}
@@ -558,14 +620,14 @@ export function Editor(props: {
       </div>
       )}
       {drawer && (
-        <aside className={cn('absolute inset-y-0 z-20 flex w-[332px] max-w-full flex-col overflow-hidden rounded-2xl border bg-popover shadow-float motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-6', /* 시트는 언제나 왼쪽부터 읽는다 */ asSheet ? 'right-0' : 'end-0 motion-safe:rtl:slide-in-from-left-6')} aria-label={editable ? t('항목 수정', 'Edit point') : t('상세', 'Details')}>
-          <div className="flex h-11 shrink-0 items-center border-b ps-4 pe-1.5">
+        <aside className="panel flex min-h-0 min-w-0 flex-col" aria-label={editable ? t('항목 수정', 'Edit point') : t('상세', 'Details')}>
+          <div className={cn('flex shrink-0 items-center border-b bg-card ps-4 pe-1', /* 옆 표의 머리와 높이를 맞춘다 */ asSheet ? 'h-11' : 'h-9')}>
             <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold" >{editable ? t('항목 수정', 'Edit point') : t('상세', 'Details')}</h3>
             <Button variant="ghost" size="icon-sm" aria-label={t('상세 닫기', 'Hide details')} title={`${t('상세 닫기', 'Hide details')}  Esc`} onClick={() => openDrawer(false)}>
               <XIcon />
             </Button>
           </div>
-          <div className="min-h-0 overflow-auto px-4 pt-4 pb-5">
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-4 pb-5">
             {point ? (
               <Inspector key={`${draft?.opened}:${row}:${map.points.length}`} point={point} map={settings} problem={badRows.has(row)} editable={editable} memory={memory} view={live ? views[point.name] : undefined} device={live} onChange={(fields) => setPoint(row, fields)} onReject={reject} fail={props.fail} />
             ) : (
@@ -579,12 +641,15 @@ export function Editor(props: {
   );
 }
 
+const LINK = 'rounded-sm text-start font-medium underline underline-offset-2 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring';
+
 const Row = memo(function Row({
   index,
   at,
   point,
   map,
   layout,
+  lean,
   selected,
   editable,
   problem,
@@ -599,6 +664,7 @@ const Row = memo(function Row({
   point: Point;
   map: Pick<BaseMap, 'notation' | 'order' | 'order16'>;
   layout: Layout;
+  lean: boolean;
   selected: boolean;
   editable: boolean;
   problem: string | undefined;
@@ -622,7 +688,7 @@ const Row = memo(function Row({
       onClick={() => onSelect(index)}
       onContextMenu={() => onSelect(index)}
       style={{ top: at * ROW, height: ROW }}
-      className={cn('absolute inset-x-0 grid items-center border-b border-border/70 px-[7px]', COLUMNS[layout], problem && 'bg-destructive/8', selected ? 'picked' : 'hover:bg-muted/60')}
+      className={cn('absolute inset-x-0 grid items-center border-b border-border/70 px-[7px]', COLUMNS[layout], lean && LEAN[layout], problem && 'bg-destructive/8', selected ? 'picked' : 'hover:bg-muted/60')}
     >
       <CommitInput
         data-column="address"

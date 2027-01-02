@@ -567,3 +567,37 @@ async fn the_first_example_of_every_protocol_fits_a_new_point() {
     }
     assert!(seen > 20);
 }
+
+#[tokio::test]
+async fn a_map_keeps_its_notes_and_the_time_it_was_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path()).unwrap();
+    let mut map = meter();
+    map["description"] = json!("PM100, 42쪽\n둘째 줄");
+    map["created"] = json!("1999-01-01T00:00:00Z");
+    let made = call(&engine, "save_map", json!({"map": map, "create": true})).await["map"]["created"].clone();
+    assert!(made.as_str().unwrap() > "2026" && made.as_str().unwrap().ends_with('Z'), "{made}");
+    // 편집은 만든 때를 바꾸거나 지우지 못한다
+    for created in [json!("1999-01-01T00:00:00Z"), Json::Null] {
+        map["created"] = created;
+        assert_eq!(call(&engine, "save_map", json!({"map": map})).await["map"]["created"], made);
+    }
+    call(
+        &engine,
+        "create_variants",
+        json!({"base": "meter", "axes": [[{"op": "shift", "by": 1}]]}),
+    )
+    .await;
+    let maps = call(&engine, "snapshot", json!({})).await["maps"].clone();
+    let meter = maps.as_array().unwrap().iter().find(|map| map["id"] == "meter").unwrap();
+    assert_eq!((&meter["description"], &meter["created"]), (&map["description"], &made));
+    assert!(meter["modified"].as_u64().unwrap() > 1_700_000_000_000);
+    let copy = maps.as_array().unwrap().iter().find(|map| map["base"] == "meter").unwrap();
+    assert!(copy["created"].is_string() && copy["description"] == "");
+
+    // 0.0.3 전에 만든 맵은 만든 때를 모르는 채로 둔다
+    std::fs::write(dir.path().join("maps/old.yaml"), "schema: 1\nid: old\nname: Old\npoints: []\n").unwrap();
+    call(&engine, "snapshot", json!({})).await;
+    let old = call(&engine, "save_map", json!({"map": {"id": "old", "name": "Old", "points": []}})).await;
+    assert!(old["map"].get("created").is_none(), "{old}");
+}

@@ -5,6 +5,7 @@ use super::rtu::answer;
 use super::rtu::framing::{Framer, Item, Step, log_junk};
 use super::{FAMILY, locate};
 use crate::bank::Slot;
+use crate::fault::{Kind, Later};
 use crate::protocol::transport::{Stream, serve_stream};
 use crate::protocol::{Context, Meta, Protocol, Starting, Support};
 
@@ -24,6 +25,7 @@ impl Protocol for Ascii {
                 &["holding 0", "coil 12"],
             )
             .note("Function codes 1-6, 15 and 16 with ':' ... LRC CR LF framing, on a serial port or over TCP. Unit 0 is a broadcast: writes reach every device and nothing answers")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -41,20 +43,28 @@ impl Protocol for Ascii {
 
 async fn serve(mut stream: Box<dyn Stream>, peer: String, ctx: Context) -> std::io::Result<()> {
     let mut framer = Framer::new(&ctx, parse);
-    while let Some(item) = framer.next(&mut stream).await? {
+    let mut later = Later::default();
+    loop {
+        let item = tokio::select! {
+            item = framer.next(&mut stream) => item?,
+            reply = later.due() => {
+                stream.write_all(&reply).await?;
+                continue;
+            }
+        };
+        let Some(item) = item else { return Ok(()) };
         match item {
             Item::Junk(junk) => log_junk(&ctx, &peer, &junk),
             Item::Frame(frame) => match open(&frame) {
                 Some(body) => {
-                    if let Some(reply) = answer(&ctx, &peer, &frame, &body, seal) {
-                        stream.write_all(&reply).await?;
+                    if let Some((reply, act)) = answer(&ctx, &peer, &frame, &body, seal) {
+                        later.send(act, &mut stream, reply).await?;
                     }
                 }
                 None => log_junk(&ctx, &peer, &frame),
             },
         }
     }
-    Ok(())
 }
 
 /// 다음 `:` 앞에서 LF 로 끝나는 줄 하나. 내용은 `open` 이 본다.

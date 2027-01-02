@@ -28,9 +28,16 @@ async function serve(snapshot: Snapshot, device: DeviceConfig): Promise<void> {
 }
 
 /** 서버가 없을 때의 안내. 실행할 수 없으면 까닭을 알린다 */
-export function StartHint({ map }: { map: MapSummary | null }) {
+export function StartHint({ map, onFix }: { map: MapSummary | null; onFix: () => void }) {
   const { t } = usePreferences();
-  return <p>{map?.issues ? t('맵의 문제를 고치면 실행할 수 있습니다', 'Fix the problems of the map first') : t('서버 실행을 누르면 클라이언트가 접속할 수 있습니다.', 'Press Start server so that clients can connect.')}</p>;
+  if (map?.issues)
+    return (
+      <>
+        <p>{t('맵의 문제를 고치면 실행할 수 있습니다', 'Fix the problems of the map first')}</p>
+        <Button onClick={onFix}>{t('문제 고치기', 'Fix the problem')}</Button>
+      </>
+    );
+  return <p>{t('서버 실행을 누르면 클라이언트가 접속할 수 있습니다.', 'Press Start server so that clients can connect.')}</p>;
 }
 
 /** 서버가 없는 맵에 서버를 만들어 켠다. 켜고 끄는 일은 서버 화면에서 한다 */

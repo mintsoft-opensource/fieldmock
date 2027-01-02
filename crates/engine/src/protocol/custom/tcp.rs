@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fieldmock_core::Point;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
 use super::{Cut, FAMILY, Layout, answer, body_now, describe, pushed, ready, wrong_length};
 use crate::bank::Slot;
+use crate::fault::Kind as Trouble;
 use crate::protocol::{Context, Endpoint, Meta, Protocol, Starting, Support, endpoint_of, transport};
 use crate::workspace::DeviceConfig;
 
@@ -21,6 +22,7 @@ impl Protocol for CustomTcp {
     fn meta(&self) -> Meta {
         describe(Meta::new("custom-tcp", "Custom TCP frame", FAMILY, Support::Full).tcp(0, 9100))
             .note("One fixed frame: header, the points at their byte offsets, checksum, trailer. Sent as a reply to a request, or on a timer to every connected client. The format is your own, so it was checked with a plain socket script, not with a standard client")
+            .faults(&[Trouble::Delay, Trouble::Silent, Trouble::Close])
             .ready()
     }
 
@@ -70,8 +72,8 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, layout: Ar
                 buffer.extend_from_slice(&chunk[..count]);
             }
             _ = timer.tick(), if layout.push => {
-                if let Some(frame) = pushed(&ctx, &layout, peer) {
-                    stream.write_all(&frame).await?;
+                if let Some((frame, act)) = pushed(&ctx, &layout, peer) {
+                    act.send(&mut stream, &frame).await?;
                 }
                 continue;
             }
@@ -89,8 +91,8 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context, layout: Ar
                 }
                 Cut::Take(length, kind) => {
                     let frame: Vec<u8> = buffer.drain(..length.clamp(1, buffer.len())).collect();
-                    if let Some(reply) = answer(&ctx, &layout, peer, &frame, kind) {
-                        stream.write_all(&reply).await?;
+                    if let Some((reply, act)) = answer(&ctx, &layout, peer, &frame, kind) {
+                        act.send(&mut stream, &reply).await?;
                     }
                 }
             }

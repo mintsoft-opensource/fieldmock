@@ -62,6 +62,13 @@ def humidity():
     return value
 
 
+ZOOM = """
+const select = [...document.querySelectorAll('[role=dialog] select')].find(one => [...one.options].some(option => option.value === '125'));
+Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, arguments[0]);
+select.dispatchEvent(new Event('change', { bubbles: true }));
+"""
+
+
 class Page:
     def __init__(self):
         wanted = {"browserName": "wry", "tauri:options": {"application": APP}}
@@ -122,6 +129,18 @@ def drive():
         page.click("//nav//button[starts-with(normalize-space(.), 'Clients') or starts-with(normalize-space(.), '클라이언트')]")
         page.click("//button[contains(., 'Add simulator') or contains(., '시뮬레이터 추가')]")
         page.shot("4-clients")
+        page.click("//aside//button[normalize-space(.)='Settings' or normalize-space(.)='설정']")
+        width = page.run("return innerWidth")
+        until(lambda: page.find("//*[@role='dialog']//select"), "the settings")
+        page.run(ZOOM, "125")
+        until(lambda: page.run("return innerWidth") < width * 0.9, "the screen is larger")
+        page.shot("5-settings")
+        page.run(ZOOM, "100")
+        until(lambda: page.run("return innerWidth") == width, "the screen is back")
+        page.click("//*[@role='dialog']//button[normalize-space(.)='Close' or normalize-space(.)='닫기']")
+        page.click("//aside//button[normalize-space(.)='Help' or normalize-space(.)='도움말']")
+        until(lambda: page.run("return [...document.querySelectorAll('[role=dialog] img')].some(e=>e.offsetParent&&e.naturalWidth)"), "the pictures of the help")
+        page.shot("6-help")
         assert page.run("return window.failures") == [], page.run("return window.failures")
         fonts = page.run("return [...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family)")
         assert fonts, "the font was not loaded"

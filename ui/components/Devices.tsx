@@ -6,6 +6,7 @@ import { memo, useCallback, useEffect, useState } from 'react';
 import { DeviceState, Empty, Note, type Question } from '@/components/common';
 import { ConnectDialog } from '@/components/ConnectDialog';
 import { DeviceForm } from '@/components/DeviceForm';
+import { FaultButton } from '@/components/FaultButton';
 import { LiveValue } from '@/components/Inspector';
 import { Log } from '@/components/Log';
 import { StartHint, StartServer } from '@/components/StartServer';
@@ -22,7 +23,7 @@ import { useProtocols } from '@/lib/protocols';
 import type { BaseMap, Device, DeviceConfig, MapDetails, MapSummary, PointView, Snapshot } from '@/lib/types';
 
 /** 맵 하나를 여는 서버. 왼쪽은 상태와 현재값, 오른쪽은 받은 요청이다 */
-export function Devices({ snapshot, server, map, wanted, refresh, ask, fail, onSelect, who, total }: {
+export function Devices({ snapshot, server, map, wanted, refresh, ask, fail, onSelect, onFix, who, total }: {
   snapshot: Snapshot | null;
   server: Device | undefined;
   map: MapSummary | null;
@@ -32,6 +33,8 @@ export function Devices({ snapshot, server, map, wanted, refresh, ask, fail, onS
   ask: (question: Question) => void;
   fail: (error: unknown) => void;
   onSelect: (id: string) => void;
+  /** 맵의 문제를 고치러 간다 */
+  onFix: () => void;
   /** 주소로 클라이언트 이름을 찾는다 */
   who: (peer: string) => string;
   /** 엔진이 센 요청 수 */
@@ -51,7 +54,7 @@ export function Devices({ snapshot, server, map, wanted, refresh, ask, fail, onS
       )}
       {!server ? (
         <Empty title={t('아직 서버가 없습니다', 'No devices yet')}>
-          <StartHint map={map} />
+          <StartHint map={map} onFix={onFix} />
           {map && snapshot && (
             <div className="flex gap-2">
               <StartServer key={map.id} map={map} snapshot={snapshot} protocols={protocols} wanted={wanted} refresh={refresh} fail={fail} onSetup={setup} />
@@ -165,6 +168,7 @@ function Details({ device, map, rev, refresh, fail, onEdit, onDelete }: { device
             <Switch checked={device.frozen} disabled={!device.running} onCheckedChange={(on) => void call(on ? 'freeze_values' : 'unfreeze_values', { device: config.id }).catch(fail).then(refresh)} />
             {t('값 멈추기', 'Freeze values')}
           </label>
+          <FaultButton device={device} refresh={refresh} fail={fail} />
         </div>
       </header>
       {connecting && (

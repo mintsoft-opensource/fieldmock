@@ -1,6 +1,7 @@
 //! CoAP 서버 (RFC 7252, Observe 는 RFC 7641, 긴 응답의 Block2 는 RFC 7959)
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use fieldmock_core::Point;
@@ -8,6 +9,7 @@ use tokio::net::UdpSocket;
 use tokio::time::Instant;
 
 use crate::bank::{Bank, Fault, Slot};
+use crate::fault::{Act, Kind as Trouble, Mailer, Want};
 use crate::protocol::http::check_path;
 use crate::protocol::mqtt::payload;
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, transport};
@@ -42,6 +44,7 @@ impl Protocol for Coap {
             )
             .address("resource path that starts with /", &["/sensors/temperature"])
             .note("GET and PUT on one resource per point, /.well-known/core, confirmable and non-confirmable messages, Observe with confirmable notifications for up to 64 observers, Block2 for long answers. No Block1, no DTLS")
+            .faults(&Trouble::ALL)
             .ready()
     }
 
@@ -62,9 +65,10 @@ impl Protocol for Coap {
             let Endpoint::Udp(address) = ctx.endpoint().clone() else {
                 return Err(format!("CoAP cannot run on {}", ctx.endpoint()));
             };
-            let socket = transport::bind_udp(address).await?;
+            let socket = Arc::new(transport::bind_udp(address).await?);
             let server = Server {
                 ctx,
+                mailer: Mailer::new(&socket),
                 socket,
                 observers: Vec::new(),
                 next_id: rand::random(),
@@ -97,7 +101,8 @@ struct Waiting {
 
 struct Server {
     ctx: Context,
-    socket: UdpSocket,
+    socket: Arc<UdpSocket>,
+    mailer: Mailer,
     observers: Vec<Observer>,
     next_id: u16,
 }
@@ -138,8 +143,9 @@ impl Server {
         self.next_id
     }
 
-    fn log(&self, peer: SocketAddr, request: &[u8], response: Option<&[u8]>, summary: String, problem: Option<&'static str>) {
+    fn log(&self, peer: SocketAddr, request: &[u8], response: Option<&[u8]>, summary: String, problem: Option<&'static str>, act: Act) {
         self.ctx.log(Record {
+            act,
             unasked: summary.starts_with("notify "),
             peer: peer.to_string(),
             device: self.ctx.only(|device, _| device.id.clone()),
@@ -159,7 +165,14 @@ impl Server {
                     Bad::Format(Kind::Con, id) => Some(Message::empty(Kind::Rst, id).encode()),
                     _ => None,
                 };
-                self.log(peer, bytes, reset.as_deref(), "unreadable message".into(), Some("malformed"));
+                self.log(
+                    peer,
+                    bytes,
+                    reset.as_deref(),
+                    "unreadable message".into(),
+                    Some("malformed"),
+                    Act::Pass,
+                );
                 if let Some(reset) = reset {
                     let _ = self.socket.send_to(&reset, peer).await;
                 }
@@ -172,14 +185,24 @@ impl Server {
             // 빈 CON 은 CoAP 핑이고, 응답 코드가 든 CON 은 우리가 부탁한 적이 없다
             (Kind::Con, _) => {
                 let reset = Message::empty(Kind::Rst, request.id).encode();
-                self.log(peer, bytes, Some(&reset), "ping or unexpected response".into(), None);
+                self.log(peer, bytes, Some(&reset), "ping or unexpected response".into(), None, Act::Pass);
                 let _ = self.socket.send_to(&reset, peer).await;
                 return;
             }
             _ => return,
         }
         let path = request.path();
-        let mut reply = self.answer(&request, &path);
+        let want = match request.code {
+            GET if path != DISCOVERY => Some(Want::Read),
+            PUT => Some(Want::Write),
+            _ => None,
+        };
+        let act = self.ctx.act(|_| true, want);
+        let mut reply = if act.rejects() {
+            fail(code(5, 0), "the device has a fault")
+        } else {
+            self.answer(&request, &path)
+        };
         let mut options = Vec::new();
         if request.code == GET {
             self.observers
@@ -235,8 +258,8 @@ impl Server {
             _ => "method",
         };
         let summary = format!("{method} {path} → {}.{:02}", reply.code >> 5, reply.code & 0x1f);
-        self.log(peer, bytes, Some(&response), summary, None);
-        let _ = self.socket.send_to(&response, peer).await;
+        self.log(peer, bytes, Some(&response), summary, None, act);
+        self.mailer.send(act, response, peer).await;
     }
 
     fn answer(&self, request: &Message, path: &str) -> Reply {
@@ -272,6 +295,9 @@ impl Server {
 
     /// 알림은 늘 확인을 받는다. 답이 없는 상대는 재전송이 끝나면 지우므로 위조된 주소로 계속 보내지 않는다.
     async fn notify(&mut self) {
+        if self.ctx.holds_back().mutes() {
+            return;
+        }
         let now = Instant::now();
         for mut observer in std::mem::take(&mut self.observers) {
             if let Some(waiting) = &mut observer.waiting {
@@ -318,7 +344,7 @@ impl Server {
                 payload: shown,
             }
             .encode();
-            self.log(observer.peer, &bytes, None, format!("notify {}", observer.path), None);
+            self.log(observer.peer, &bytes, None, format!("notify {}", observer.path), None, Act::Pass);
             let _ = self.socket.send_to(&bytes, observer.peer).await;
             if !gone {
                 observer.sent = now;

@@ -4,10 +4,11 @@
 use std::net::SocketAddr;
 
 use fieldmock_core::{DataType, Point, Unmapped};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 use crate::bank::{Bank, Slot};
+use crate::fault::{Kind, Want};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 use crate::workspace::DeviceConfig;
 
@@ -60,6 +61,7 @@ impl Protocol for Focas {
                 &["macro:500", "param:1320.1", "pmcR:100", "axis:1", "status:run"],
             )
             .note("Read only. FANUC publishes the library interface but not the wire protocol, so this follows a published packet analysis: connect, system info, status, macro variables, parameters, diagnostics, PMC ranges, axis positions, feed, spindle and program numbers. Checked with the open-source pyfanuc client. The FANUC FOCAS library itself is not guaranteed to connect")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -594,22 +596,28 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
         stream.read_exact(&mut body).await?;
         let request = [&head[..], &body].concat();
         let parts = if kind == READ && opened { parts(&body) } else { None };
-        let reply = ctx.only(|device, bank| {
-            let memory = Memory::new(device, bank);
-            // 분석된 예에서 16i 는 버전 2, 31i 는 4 로 답한다
-            let version = if memory.cnc == "16" { 2 } else { 4 };
-            let (reply, summary, error) = match (kind, &parts) {
-                (OPEN, _) => (frame(version, 0x0102, &[]), "open".to_string(), None),
-                (CLOSE, _) => (frame(version, 0x0202, &[]), "close".to_string(), None),
-                (_, Some(parts)) => {
-                    let answer = answer(&memory, parts);
-                    (frame(version, 0x2102, &answer.data), answer.summary, answer.error)
-                }
-                _ => return None,
-            };
-            Some((device.id.clone(), reply, summary, error))
-        });
-        let Some((device, reply, summary, error)) = reply.flatten() else {
+        let want = (kind == READ).then_some(Want::Read);
+        let reply = ctx.ask(
+            |_| true,
+            want,
+            |device, bank| {
+                let memory = Memory::new(device, bank);
+                // 분석된 예에서 16i 는 버전 2, 31i 는 4 로 답한다
+                let version = if memory.cnc == "16" { 2 } else { 4 };
+                let (reply, summary, error) = match (kind, &parts) {
+                    (OPEN, _) => (frame(version, 0x0102, &[]), "open".to_string(), None),
+                    (CLOSE, _) => (frame(version, 0x0202, &[]), "close".to_string(), None),
+                    (_, Some(parts)) => {
+                        let answer = answer(&memory, parts);
+                        (frame(version, 0x2102, &answer.data), answer.summary, answer.error)
+                    }
+                    _ => return None,
+                };
+                Some((device.id.clone(), reply, summary, error))
+            },
+        );
+        let act = reply.as_ref().map(|(_, act)| *act).unwrap_or_default();
+        let Some((device, reply, summary, error)) = reply.and_then(|(reply, _)| reply) else {
             let reason = match kind {
                 READ if opened => "the sub-requests do not fill the frame",
                 READ => "a read before the connection was opened",
@@ -625,9 +633,10 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
             response: Some(&reply),
             summary,
             exception: error.and_then(|code| u8::try_from(code).ok()),
+            act,
             ..Record::default()
         });
-        stream.write_all(&reply).await?;
+        act.send(&mut stream, &reply).await?;
         match kind {
             OPEN => opened = true,
             CLOSE => return Ok(()),

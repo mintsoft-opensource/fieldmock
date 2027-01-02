@@ -10,11 +10,14 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 use super::Backend;
+use crate::fault::{Act, Kind, Want};
 use crate::frames::MAX_LOGGED;
 use crate::protocol::{Context, Record};
 
 /// 응답을 기다리는 요청을 기억하는 개수
 const MAX_WAITING: usize = 64;
+/// 거절할 때만 쓰는 상태 `BadDeviceFailure`
+const REFUSED: [u8; 4] = 0x808b_0000_u32.to_le_bytes();
 pub(super) const MAX_MESSAGE: usize = 1 << 24;
 
 pub async fn serve(client: TcpStream, peer: SocketAddr, backend: Arc<Backend>) -> std::io::Result<()> {
@@ -27,19 +30,78 @@ pub async fn serve(client: TcpStream, peer: SocketAddr, backend: Arc<Backend>) -
     });
     let (from_client, to_client) = client.into_split();
     let (from_server, to_server) = server.into_split();
-    let with_log = |run: &dyn Fn(&mut Log)| run(&mut log.lock().unwrap_or_else(PoisonError::into_inner));
+    let with_log = |run: &mut dyn FnMut(&mut Log)| run(&mut log.lock().unwrap_or_else(PoisonError::into_inner));
     let requests = copy(from_client, to_server, |event| {
         backend.space.refresh();
-        with_log(&|log| log.request(&event));
+        let mut act = Act::Pass;
+        with_log(&mut |log| act = log.request(&event));
+        act
     });
-    let responses = copy(from_server, to_client, |event| with_log(&|log| log.response(&event)));
+    let responses = answer(from_server, to_client, |message| {
+        let mut act = Act::Pass;
+        with_log(&mut |log| act = log.response(message));
+        act
+    });
     tokio::select! {
         done = requests => done,
         done = responses => done,
     }
 }
 
-async fn copy(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, on: impl Fn(Event)) -> std::io::Result<()> {
+/// 서버의 응답을 메시지 단위로 옮긴다. 보내지 않은 응답만큼 뒤의 순번을 당겨 빈 번호가 생기지 않게 한다.
+async fn answer(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, on: impl Fn(&[u8]) -> Act) -> std::io::Result<()> {
+    let mut dropped = 0u32;
+    // 여러 조각으로 나뉜 응답은 첫 조각에서 정한 대로 한다
+    let mut going: Option<Act> = None;
+    loop {
+        let mut message = vec![0u8; 8];
+        if from.read_exact(&mut message).await.is_err() {
+            return Ok(());
+        }
+        let size = u32_at(&message, 4).unwrap_or(0) as usize;
+        if !(8..=MAX_MESSAGE).contains(&size) {
+            return Ok(());
+        }
+        message.resize(size, 0);
+        from.read_exact(&mut message[8..]).await?;
+        let act = match going {
+            Some(act) => match act {
+                Act::Delay(_) => Act::Pass,
+                other => other,
+            },
+            None => on(&message),
+        };
+        going = (message.get(3) == Some(&b'C')).then_some(act);
+        if act.mutes() {
+            dropped = dropped.wrapping_add(1);
+        }
+        if let Some(at) = sequence_at(&message)
+            && let Some(number) = u32_at(&message, at)
+        {
+            message[at..at + 4].copy_from_slice(&number.wrapping_sub(dropped).to_le_bytes());
+        }
+        act.send(&mut to, &message).await?;
+    }
+}
+
+/// 순번이 적힌 자리. 보안 정책이 None 이라 평문이고 서명이 없다
+fn sequence_at(message: &[u8]) -> Option<usize> {
+    match message.get(..3)? {
+        b"MSG" | b"CLO" => Some(16),
+        b"OPN" => {
+            // 채널 번호 다음에 정책 URI, 인증서, 지문이 길이와 함께 온다
+            let mut at = 12usize;
+            for _ in 0..3 {
+                let length = u32_at(message, at)? as i32;
+                at = at.checked_add(4)?.checked_add(usize::try_from(length.max(0)).ok()?)?;
+            }
+            Some(at)
+        }
+        _ => None,
+    }
+}
+
+async fn copy(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, on: impl Fn(Event) -> Act) -> std::io::Result<()> {
     let mut buffer = vec![0u8; 16 * 1024];
     let mut messages = Messages::default();
     loop {
@@ -47,7 +109,11 @@ async fn copy(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, on: impl Fn(Event
         let Some(bytes) = buffer.get(..count).filter(|bytes| !bytes.is_empty()) else {
             return Ok(());
         };
-        messages.feed(bytes, &on);
+        let cut = std::cell::Cell::new(false);
+        messages.feed(bytes, &|event| cut.set(cut.get() || on(event) == Act::Close));
+        if cut.get() {
+            return Err(std::io::ErrorKind::ConnectionAborted.into());
+        }
         to.write_all(bytes).await?;
     }
 }
@@ -104,51 +170,94 @@ impl Messages {
 struct Log {
     ctx: Context,
     peer: String,
-    waiting: VecDeque<(u64, Vec<u8>)>,
+    waiting: VecDeque<(u64, Vec<u8>, Act)>,
 }
 
 impl Log {
-    fn request(&mut self, event: &Event) {
+    /// 접속을 끊어야 하면 `Close` 를 돌려준다. 늦추거나 답하지 않을 것은 응답이 올 때 한다
+    fn request(&mut self, event: &Event) -> Act {
         let message = match event {
-            Event::Malformed(bytes) => return self.push(bytes, None, "Not an OPC UA message".into(), Some("malformed")),
+            Event::Malformed(bytes) => {
+                self.push(bytes, None, "Not an OPC UA message".into(), Some("malformed"), Act::Pass);
+                return Act::Pass;
+            }
             Event::Message(message) => message,
         };
         if message.starts_with(b"CLO") {
-            return self.push(message, None, "CloseSecureChannel".into(), None);
+            self.push(message, None, "CloseSecureChannel".into(), None, Act::Pass);
+            return Act::Pass;
         }
         let key = key(message);
         // 나뉜 메시지는 첫 조각만 남긴다
-        if self.waiting.iter().any(|(waiting, _)| *waiting == key) {
-            return;
+        if self.waiting.iter().any(|(waiting, ..)| *waiting == key) {
+            return Act::Pass;
+        }
+        let want = match service(message).as_str() {
+            "Read" => Some(Want::Read),
+            "Write" => Some(Want::Write),
+            _ => None,
+        };
+        // 거절은 값을 다루는 쪽(`nodes.rs`)이 한다
+        let act = match self.ctx.act(|_| true, want) {
+            Act::Refuse(_) => Act::Pass,
+            act => act,
+        };
+        if act == Act::Close {
+            self.push(message, None, service(message), None, act);
+            return act;
         }
         if self.waiting.len() == MAX_WAITING {
             self.waiting.pop_front();
         }
-        self.waiting.push_back((key, message.clone()));
+        self.waiting.push_back((key, message.clone(), act));
+        act
     }
 
-    fn response(&mut self, event: &Event) {
-        let Event::Message(message) = event else { return };
+    fn response(&mut self, message: &[u8]) -> Act {
         if message.starts_with(b"ERR") {
-            let request = self.waiting.pop_back().map(|(_, request)| request).unwrap_or_default();
+            let request = self.waiting.pop_back().map(|(_, request, _)| request).unwrap_or_default();
             let status = u32_at(message, 8).map(StatusCode::from).unwrap_or_default();
-            return self.push(&request, Some(message), format!("Connection refused: {status}"), Some("malformed"));
+            self.push(
+                &request,
+                Some(message),
+                format!("Connection refused: {status}"),
+                Some("malformed"),
+                Act::Pass,
+            );
+            return Act::Pass;
         }
         let key = key(message);
-        let Some(place) = self.waiting.iter().position(|(waiting, _)| *waiting == key) else {
-            return;
+        let Some(place) = self.waiting.iter().position(|(waiting, ..)| *waiting == key) else {
+            return Act::Pass;
         };
-        let Some((_, request)) = self.waiting.remove(place) else { return };
+        let Some((_, request, act)) = self.waiting.remove(place) else {
+            return Act::Pass;
+        };
         let fault = service_result(message).filter(|status| status.is_bad());
         let summary = match fault {
             Some(status) => format!("{}: {status}", service(&request)),
             None => service(&request),
         };
-        self.push(&request, Some(message), summary, None);
+        // 값 변경 알림은 답을 미루지 않고 막기만 한다
+        let act = if service(&request) == "Publish" && self.ctx.holds_back() == Act::Silent {
+            Act::Silent
+        } else {
+            act
+        };
+        let refused = matches!(service(&request).as_str(), "Read" | "Write")
+            && self
+                .ctx
+                .only(|_, bank| bank.fault.as_ref().is_some_and(|fault| fault.kind == Kind::Refuse))
+                == Some(true)
+            && message.windows(4).any(|bytes| bytes == REFUSED);
+        let shown = if refused { Act::Refuse(0) } else { act };
+        self.push(&request, Some(message), summary, None, shown);
+        act
     }
 
-    fn push(&self, request: &[u8], response: Option<&[u8]>, summary: String, problem: Option<&'static str>) {
+    fn push(&self, request: &[u8], response: Option<&[u8]>, summary: String, problem: Option<&'static str>, act: Act) {
         self.ctx.log(Record {
+            act,
             peer: self.peer.clone(),
             device: self.ctx.only(|device, _| device.id.clone()),
             request,

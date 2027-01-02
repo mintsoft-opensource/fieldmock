@@ -6,6 +6,7 @@ use fieldmock_core::{Access, Unmapped};
 
 use super::device::{Device, by_code, by_name};
 use crate::bank::{Bank, Fault};
+use crate::fault::Want;
 
 pub const BAD_ASCII: u16 = 0xC050;
 const WORD_COUNT: u16 = 0xC051;
@@ -127,6 +128,20 @@ impl Writer {
             self.bytes
                 .extend(bits.chunks(2).map(|pair| nibble(pair.first()) << 4 | nibble(pair.get(1))));
         }
+    }
+}
+
+/// 값을 다루는 명령인지. `body` 는 감시 타이머부터다
+pub fn want(body: &[u8], ascii: bool) -> Option<Want> {
+    let command = if ascii {
+        hex(body.get(4..8)?)?
+    } else {
+        u16::from_le_bytes([*body.get(2)?, *body.get(3)?]).into()
+    };
+    match command >> 8 {
+        0x04 => Some(Want::Read),
+        0x14 => Some(Want::Write),
+        _ => None,
     }
 }
 

@@ -59,7 +59,14 @@ export const ERRORS: [RegExp, string][] = [
   [/^(.+): "(.*)" does not fit in (\w+)$/, '$1: $2 은(는) $3 범위를 벗어납니다'],
   [/^(.+): "(.*)" is not a (?:whole )?number$/, '$1: $2 은(는) 넣을 수 없는 숫자입니다'],
   [/^(.+): "(.*)" is not a true\/false value$/, '$1: true 또는 false 를 넣으세요'],
-  [/^the file is larger than 5 MB$/, '파일이 5MB 보다 큽니다'],
+  [/^the file is larger than 20 MB$/, '파일이 20MB 보다 큽니다'],
+  [/^the table has more than 200000 rows$/, '표가 20만 줄보다 깁니다'],
+  [/^the file has too many cells$/, '파일에 칸이 너무 많습니다'],
+  [/^row (\d+) is empty$/, '$1행은 비어 있습니다'],
+  [/^choose an Excel or CSV file$/, '엑셀이나 CSV 파일을 고르세요'],
+  [/^the Excel file cannot be read\. It may be damaged or protected with a password$/, '엑셀 파일을 읽을 수 없습니다. 파일이 깨졌거나 암호가 걸려 있을 수 있습니다'],
+  [/^cannot write the Excel file: (.+)$/, '엑셀 파일을 만들 수 없습니다: $1'],
+  [/^cannot save (.+?): (.+)$/, '$1 에 저장할 수 없습니다: $2'],
   [/^the file is empty$/, '파일이 비어 있습니다'],
   [/^workspace\.yaml cannot be read.*?: (.+)$/, 'workspace.yaml 을 읽을 수 없어 덮어쓰지 않았습니다: $1'],
   [/^cannot read address "(.*)"$/, '주소 "$1" 을(를) 읽을 수 없습니다'],
@@ -68,6 +75,8 @@ export const ERRORS: [RegExp, string][] = [
   [/^address "(.*)" is above 65535$/, '주소 "$1" 이(가) 65535 를 넘습니다'],
   [/^unknown type "(.*)"$/, '모르는 타입 "$1"'],
   [/^unknown area "(.*)"$/, '모르는 영역 "$1"'],
+  [/^cannot read offset "(.*)"$/, '오프셋 "$1" 을(를) 읽을 수 없습니다'],
+  [/^the address is empty$/, '주소가 비어 있습니다'],
   [/^cannot read scale "(.*)"$/, '배율 "$1" 을(를) 읽을 수 없습니다'],
   [/^(.*: )?the base map has no point named (.+)$/, '기준 맵에 $2 항목이 없습니다'],
   [/^(.*: )?(.+) would move to address (-?\d+)$/, '$2 의 주소가 $3 이 되어 범위를 벗어납니다'],
@@ -96,6 +105,10 @@ export const ERRORS: [RegExp, string][] = [
   [/^(.+) already uses serial port (.+)$/, '$1 이(가) 직렬 포트 $2 를 이미 쓰고 있습니다'],
   [/^(.+) already uses address (.*) on (.+)$/, '$1 이(가) $3 에서 주소 $2 를 이미 쓰고 있습니다'],
   [/^(.+) would move out of range$/, '$1 의 주소가 범위를 벗어납니다'],
+  [/^the delay must be 0\.1 to 60 seconds$/, '늦추는 시간은 0.1초에서 60초 사이로 적으세요'],
+  [/^the share of requests must be 1 to 100 percent$/, '요청 중 비율은 1%에서 100% 사이로 적으세요'],
+  [/^the exception code must be 1 to 11$/, '오류 코드는 1에서 11 사이로 적으세요'],
+  [/^this device cannot do the fault (\w+); it can do: (.+)$/, '이 서버에서는 $1 장애를 낼 수 없습니다. 낼 수 있는 장애: $2'],
   [/^another FieldMock process holds this folder but does not answer$/, '다른 FieldMock 이 이 폴더를 쓰고 있지만 응답하지 않습니다'],
 ];
 
@@ -107,8 +120,29 @@ export function explain(error: unknown, language: Language): string {
   return translated ? text.replace(hit[0], translated) : text;
 }
 
+/** 어느 항목인지 빼고 무엇이 문제인지만 */
+export const issueName = (issue: Issue, language: Language): string => (language === 'ko' ? ISSUES[issue.code] : lookup(`issue:${issue.code}`, language)) || issue.message;
+
 export function issueText(issue: Issue, language: Language): string {
-  const text = language === 'ko' ? ISSUES[issue.code] : lookup(`issue:${issue.code}`, language);
-  if (!text) return issue.message;
-  return issue.detail ? `${text} (${issue.detail})` : text;
+  const text = issueName(issue, language);
+  return issue.detail && text !== issue.message ? `${text} (${issue.detail})` : text;
 }
+
+/** 문제마다 고칠 칸. 앞의 것이 없거나 잠겨 있으면 다음 것을 쓴다 */
+export const FIXES: Record<string, string[]> = {
+  order: ['order', 'type'],
+  nameEmpty: ['name'],
+  nameDuplicate: ['name'],
+  bitArea: ['type', 'area'],
+  addressRange: ['address'],
+  overlap: ['address'],
+  at: ['address'],
+  scale: ['scale', 'type'],
+  scaleType: ['scale', 'type'],
+  length: ['length'],
+  bitsType: ['type'],
+  bitsRange: ['bits'],
+  bitsOverlap: ['bits'],
+  source: ['value', 'source'],
+  sourceRange: ['value', 'source'],
+};

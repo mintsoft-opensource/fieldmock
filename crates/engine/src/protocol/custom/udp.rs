@@ -1,10 +1,12 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use fieldmock_core::Point;
 use tokio::time::{MissedTickBehavior, interval};
 
 use super::{Cut, FAMILY, Kind, Layout, answer, body_now, describe, pushed, ready, wrong_length};
 use crate::bank::Slot;
+use crate::fault::{Act, Kind as Trouble, Mailer};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Running, Starting, Support, endpoint_of, transport};
 use crate::workspace::DeviceConfig;
 
@@ -15,6 +17,7 @@ impl Protocol for CustomUdp {
         describe(Meta::new("custom-udp", "Custom UDP frame", FAMILY, Support::Full).udp(0, 9100))
             .field(Field::text("pushTo", "Push to", "").help("push mode: address and port that receive the frame, such as 127.0.0.1:9200"))
             .note("One fixed frame in each datagram: header, the points at their byte offsets, checksum, trailer. Sent as a reply to a request, or on a timer to one address. The format is your own, so it was checked with a plain socket script, not with a standard client")
+            .faults(&[Trouble::Delay, Trouble::Silent, Trouble::Close])
             .ready()
     }
 
@@ -41,8 +44,9 @@ impl Protocol for CustomUdp {
             let target = ctx
                 .only(|device, _| push_target(device, &layout))
                 .unwrap_or_else(|| Err("the device is not running".into()))?;
-            let socket = transport::bind_udp(address).await?;
+            let socket = Arc::new(transport::bind_udp(address).await?);
             Ok(Running::new(tokio::spawn(async move {
+                let mut mailer = Mailer::new(&socket);
                 let mut timer = interval(layout.interval);
                 timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
                 let mut buffer = vec![0u8; 65536];
@@ -54,15 +58,15 @@ impl Protocol for CustomUdp {
                                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                                 continue;
                             };
-                            if let Some(reply) = receive(&ctx, &layout, peer, &buffer[..count]) {
-                                let _ = socket.send_to(&reply, peer).await;
+                            if let Some((reply, act)) = receive(&ctx, &layout, peer, &buffer[..count]) {
+                                mailer.send(act, reply, peer).await;
                             }
                         }
                         _ = timer.tick(), if target.is_some() => {
                             if let Some(target) = target
-                                && let Some(frame) = pushed(&ctx, &layout, target)
+                                && let Some((frame, act)) = pushed(&ctx, &layout, target)
                             {
-                                let _ = socket.send_to(&frame, target).await;
+                                mailer.send(act, frame, target).await;
                             }
                         }
                     }
@@ -98,7 +102,7 @@ pub(super) fn push_target(device: &DeviceConfig, layout: &Layout) -> Result<Opti
 }
 
 /// 데이터그램 하나가 프레임 하나다.
-fn receive(ctx: &Context, layout: &Layout, peer: SocketAddr, bytes: &[u8]) -> Option<Vec<u8>> {
+fn receive(ctx: &Context, layout: &Layout, peer: SocketAddr, bytes: &[u8]) -> Option<(Vec<u8>, Act)> {
     match layout.split(bytes, body_now(ctx, layout)) {
         Cut::Wait(length) => {
             wrong_length(ctx, peer, bytes, length);

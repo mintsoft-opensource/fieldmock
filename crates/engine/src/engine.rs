@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use fieldmock_core::compare::differences;
-use fieldmock_core::import::{self, Options};
+use fieldmock_core::import::Options;
+use fieldmock_core::sheet;
 use fieldmock_core::variant::{Op, apply_with, combine_with, variant_id};
 use fieldmock_core::{Map, MapDoc, Value, Variant, valid_id};
 use serde::Deserialize;
@@ -13,9 +16,12 @@ use serde_json::{Value as Json, json};
 use tokio::task::JoinHandle;
 
 use crate::bank::Bank;
+use crate::book;
+use crate::fault::{self, Fault};
 use crate::frames::FrameLog;
 use crate::protocol::transport::connections;
 use crate::protocol::{self, Context, Endpoint, Key, Running, check};
+use crate::time::now;
 use crate::workspace::{DeviceConfig, Entry, Files, Stamp};
 
 const TICK: Duration = Duration::from_millis(250);
@@ -89,6 +95,8 @@ impl State {
         Ok(Map {
             id: variant.id.clone(),
             name: variant.name.clone(),
+            description: variant.description.clone(),
+            created: variant.created.clone(),
             ..apply_with(&base, &variant.ops, &|at, by| protocol::shift(&base.family, at, by))?
         })
     }
@@ -298,6 +306,14 @@ struct SaveDevice {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetFault {
+    device: String,
+    #[serde(default)]
+    fault: Option<Fault>,
+}
+
+#[derive(Deserialize)]
 struct Write {
     device: String,
     point: String,
@@ -380,7 +396,8 @@ impl Engine {
             "delete_map" => self.delete_map(&params::<ById>(value)?.id, origin),
             "set_dirty" => self.set_dirty(value, origin),
             "create_variants" => self.create_variants(params(value)?, origin).await,
-            "import_csv" => import_csv(value),
+            "import_file" => import_file(value).await,
+            "export_map" => export_map(value).await,
             "save_device" => self.save_device(params(value)?, origin).await,
             "delete_device" => self.delete_device(&params::<ById>(value)?.id, origin).await,
             "start_device" => self.start(&params::<ById>(value)?.id).await.map(|()| json!({"running": true})),
@@ -392,6 +409,7 @@ impl Engine {
             "release_point" => self.release_point(value),
             "freeze_values" => self.freeze(value, true),
             "unfreeze_values" => self.freeze(value, false),
+            "set_fault" => self.set_fault(params(value)?),
             "verify" => self.verify(params(value)?).await,
             "compare_readings" => self.compare_readings(params(value)?),
             "get_frames" => {
@@ -405,6 +423,22 @@ impl Engine {
             }
             _ => Err(format!("unknown method {method}")),
         }
+    }
+
+    /// 장애를 켜거나(`fault`) 끈다(`fault` 없음). 저장하지 않으며 기기를 멈추면 사라진다
+    fn set_fault(&self, request: SetFault) -> Result<Json, String> {
+        let mut state = self.shared.state();
+        let kinds = protocol::faults(state.device(&request.device)?);
+        if let Some(fault) = &request.fault {
+            fault.check()?;
+            fault::allowed(&kinds, fault)?;
+        }
+        let bank = state
+            .banks
+            .get_mut(&request.device)
+            .ok_or_else(|| format!("device {} is not running", request.device))?;
+        bank.fault = request.fault;
+        Ok(json!({"device": request.device, "fault": bank.fault, "available": kinds}))
     }
 
     /// 기기에 접속했거나 요청을 보낸 상대
@@ -425,7 +459,9 @@ impl Engine {
                 Ok(map) => (Some(map.family.clone()), map.points.len(), check(&map).len(), None),
                 Err(error) => (None, 0, 0, Some(error)),
             };
-            json!({"id": id, "family": family, "name": entry.doc.name(), "base": entry.doc.base(), "rev": entry.rev, "points": points, "issues": issues, "error": error})
+            let modified = state.stamps.get(&state.files.map_path(id)).and_then(|(time, _)| time.duration_since(UNIX_EPOCH).ok());
+            json!({"id": id, "family": family, "name": entry.doc.name(), "description": entry.doc.description(), "created": entry.doc.created(),
+                "modified": modified.map(|since| since.as_millis() as u64), "base": entry.doc.base(), "rev": entry.rev, "points": points, "issues": issues, "error": error})
         });
         let devices = state.devices.iter().map(|device| {
             let bank = state.banks.get(&device.id);
@@ -433,6 +469,8 @@ impl Engine {
                 "config": device,
                 "running": bank.is_some(),
                 "frozen": bank.is_some_and(|bank| bank.frozen),
+                "fault": bank.and_then(|bank| bank.fault.as_ref()),
+                "faults": protocol::faults(device),
                 "note": state.notes.get(&device.id),
             })
         });
@@ -457,7 +495,7 @@ impl Engine {
     }
 
     fn save_map(&self, request: SaveMap, origin: Origin) -> Result<Json, String> {
-        let doc = MapDoc::from_json(request.map)?;
+        let mut doc = MapDoc::from_json(request.map)?;
         let id = doc.id().to_string();
         if !valid_id(&id) {
             return Err("the id must be 1-64 lowercase letters, digits, - or _".into());
@@ -479,6 +517,11 @@ impl Engine {
         if request.expected_rev.is_some() && request.expected_rev != current {
             return Err(format!("conflict: map {id} was changed elsewhere"));
         }
+        // 만든 때는 처음 저장할 때 한 번만 적고, 복제나 편집이 바꾸지 못하게 한다
+        doc.set_created(match state.maps.get(&id) {
+            Some(entry) => entry.doc.created().map(String::from),
+            None => Some(now()),
+        });
         state.resolve_doc(&doc, &mut vec![id.clone()])?;
         let entry = state.files.save_map(&doc)?;
         let rev = entry.rev.clone();
@@ -580,6 +623,8 @@ impl Engine {
                     schema: 1,
                     id: id.clone(),
                     name: name.clone(),
+                    description: String::new(),
+                    created: Some(now()),
                     base: request.base.clone(),
                     ops: combo.ops,
                 });
@@ -910,14 +955,44 @@ fn described(state: &State, doc: &MapDoc, rev: Option<&str>) -> Json {
     }
 }
 
-fn import_csv(value: Json) -> Result<Json, String> {
+/// CSV 나 엑셀에서 항목을 읽는다. 큰 파일은 시간이 걸려 다른 요청을 막지 않는 곳에서 읽는다
+async fn import_file(value: Json) -> Result<Json, String> {
     #[derive(Deserialize)]
     struct Import {
-        bytes: Vec<u8>,
+        /// Base64
+        data: String,
         options: Options,
     }
-    let Import { bytes, options } = params(value)?;
-    serde_json::to_value(import::preview(&bytes, &options)?).map_err(|error| error.to_string())
+    let Import { data, options } = params(value)?;
+    let read = move || {
+        let bytes = BASE64.decode(data).map_err(|_| "data must be Base64")?;
+        serde_json::to_value(book::preview(&bytes, &options)?).map_err(|error| error.to_string())
+    };
+    tokio::task::spawn_blocking(read).await.map_err(|error| error.to_string())?
+}
+
+/// 맵을 엑셀이나 CSV 파일의 내용으로 바꾼다. 저장하지 않은 편집도 내보낼 수 있게 맵을 통째로 받는다
+async fn export_map(value: Json) -> Result<Json, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    enum Format {
+        Xlsx,
+        Csv,
+    }
+    #[derive(Deserialize)]
+    struct Export {
+        map: Map,
+        format: Format,
+        #[serde(default)]
+        korean: bool,
+    }
+    let Export { map, format, korean } = params(value)?;
+    let write = move || match format {
+        Format::Xlsx => book::xlsx(&map, korean),
+        Format::Csv => sheet::csv(&map, korean),
+    };
+    let bytes = tokio::task::spawn_blocking(write).await.map_err(|error| error.to_string())??;
+    Ok(json!({"data": BASE64.encode(bytes)}))
 }
 
 fn wrong_family(map: &Map, meta: &protocol::Meta) -> String {

@@ -7,6 +7,7 @@ use rand::Rng;
 use super::tags::{self, Index, TOO_SHORT};
 use super::wire::{Bytes, Path};
 use crate::bank::Bank;
+use crate::fault::Want;
 
 /// 접속 없는 요청의 응답 크기
 pub const UNCONNECTED_ROOM: usize = 500;
@@ -102,6 +103,37 @@ fn service_name(service: u8, path: &Path) -> &'static str {
 }
 
 /// 요청 하나를 처리한다. `room` 은 응답 전체의 최대 크기, `open` 은 접속 없는 요청에만 있다.
+/// 태그 값을 다루는 요청인지. 접속을 맺고 목록을 보는 것은 아니다
+pub fn want(request: &[u8]) -> Option<Want> {
+    let mut data = Bytes(request);
+    let service = data.u8()?;
+    let words = data.u8()?;
+    let path = Path::parse(data.take(usize::from(words) * 2)?)?;
+    match service {
+        0x52 if path.class == Some(6) => want(embedded(data)?),
+        0x4c | 0x52 => Some(Want::Read),
+        0x4d | 0x4e | 0x53 => Some(Want::Write),
+        // 여러 요청 묶음: 개수와 자리표 다음에 요청이 이어진다
+        0x0a => {
+            let list = data.0;
+            let count = usize::from(u16::from_le_bytes(*list.first_chunk()?));
+            let wants: Vec<Want> = (0..count.min(list.len() / 2))
+                .filter_map(|row| {
+                    let at = list.get(2 + row * 2..)?.first_chunk()?;
+                    let inner = list.get(usize::from(u16::from_le_bytes(*at))..)?;
+                    (inner.first() != Some(&0x0a)).then(|| want(inner)).flatten()
+                })
+                .collect();
+            if wants.contains(&Want::Write) {
+                Some(Want::Write)
+            } else {
+                wants.first().copied()
+            }
+        }
+        _ => None,
+    }
+}
+
 pub fn handle(bank: &mut Bank, index: &Index, request: &[u8], room: usize, mut open: Option<&mut Connections>) -> Answer {
     let mut data = Bytes(request);
     let service = data.u8().unwrap_or(0);

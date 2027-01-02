@@ -1,8 +1,11 @@
 //! BACnet/IP 기기. 여기서는 BVLC·NPDU 를 벗기고 서비스는 `service` 가 맡는다.
 
+use std::sync::Arc;
+
 use fieldmock_core::{DataType, Point};
 
 use crate::bank::Slot;
+use crate::fault::{Act, Kind, Mailer};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Running, Starting, Support, transport};
 
 pub(crate) mod client;
@@ -27,6 +30,7 @@ impl Protocol for Bacnet {
                 &["AI:1", "BV:3", "analog-value:7"],
             )
             .note("Who-Is and I-Am, Who-Has and I-Have, ReadProperty, ReadPropertyMultiple and WriteProperty with priorities on present-value of outputs and values. I-Am and I-Have go to the sender only. Values are sent before scale and offset. A response that does not fit in one APDU is aborted. No COV, no segmentation, no BBMD or foreign devices, no MS/TP")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -61,8 +65,9 @@ impl Protocol for Bacnet {
             if configured.is_some_and(|instance| !(0.0..=f64::from(service::MAX_INSTANCE)).contains(&instance)) {
                 return Err(format!("the device instance must be 0 to {}", service::MAX_INSTANCE));
             }
-            let socket = transport::bind_udp(address).await?;
+            let socket = Arc::new(transport::bind_udp(address).await?);
             Ok(Running::new(tokio::spawn(async move {
+                let mut mailer = Mailer::new(&socket);
                 let mut priorities = Priorities::new();
                 let mut buffer = [0u8; 2048];
                 loop {
@@ -72,8 +77,8 @@ impl Protocol for Bacnet {
                         continue;
                     };
                     let datagram = buffer.get(..size).unwrap_or_default();
-                    if let Some(reply) = receive(&ctx, &mut priorities, datagram, peer.to_string()) {
-                        let _ = socket.send_to(&reply, peer).await;
+                    if let Some((reply, act)) = receive(&ctx, &mut priorities, datagram, peer.to_string()) {
+                        mailer.send(act, reply, peer).await;
                     }
                 }
             })))
@@ -142,9 +147,10 @@ fn unwrap(datagram: &[u8]) -> Option<Unwrapped<'_>> {
     Some(Unwrapped::Apdu(header, rest))
 }
 
-fn receive(ctx: &Context, priorities: &mut Priorities, datagram: &[u8], peer: String) -> Option<Vec<u8>> {
+fn receive(ctx: &Context, priorities: &mut Priorities, datagram: &[u8], peer: String) -> Option<(Vec<u8>, Act)> {
     let mut device_id = None;
     let mut summary = String::new();
+    let mut act = Act::Pass;
     let (reply, answer) = match unwrap(datagram) {
         None => (
             None,
@@ -157,16 +163,21 @@ fn receive(ctx: &Context, priorities: &mut Priorities, datagram: &[u8], peer: St
         Some(Unwrapped::Reply(reply)) => (Some(reply), Answer::default()),
         Some(Unwrapped::Apdu(header, apdu)) => {
             summary = service::summary(apdu);
-            let answer = ctx.only(|device, bank| {
-                device_id = Some(device.id.clone());
-                let mut station = Station {
-                    instance: device.number("deviceInstance").unwrap_or(1234.0) as u32,
-                    name: &device.name,
-                    bank,
-                    priorities,
-                };
-                service::handle(&mut station, apdu)
-            })?;
+            let (answer, fault) = ctx.ask(
+                |_| true,
+                service::want(apdu),
+                |device, bank| {
+                    device_id = Some(device.id.clone());
+                    let mut station = Station {
+                        instance: device.number("deviceInstance").unwrap_or(1234.0) as u32,
+                        name: &device.name,
+                        bank,
+                        priorities,
+                    };
+                    service::handle(&mut station, apdu)
+                },
+            )?;
+            act = fault;
             let reply = answer.apdu.as_ref().map(|apdu| {
                 let size = (4 + header.len() + apdu.len()) as u16;
                 [&[BVLL, ORIGINAL_UNICAST], &size.to_be_bytes()[..], &header, apdu].concat()
@@ -182,9 +193,10 @@ fn receive(ctx: &Context, priorities: &mut Priorities, datagram: &[u8], peer: St
         summary,
         exception: answer.refused,
         problem: answer.malformed.then_some("malformed"),
+        act,
         ..Record::default()
     });
-    reply
+    reply.map(|reply| (reply, act))
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::time::now;
 use crate::workspace::parse_map;
 
 const FILES: [(&str, &str); 7] = [
@@ -18,7 +19,13 @@ pub fn create(root: &Path) -> Result<(), String> {
         return Err(format!("{} already is a FieldMock folder", root.display()));
     }
     std::fs::create_dir_all(root.join("maps")).map_err(|error| error.to_string())?;
+    let created = format!("schema: 1\ncreated: {}\n", now());
     for (name, text) in FILES {
+        let text = if name.starts_with("maps/") {
+            text.replacen("schema: 1\n", &created, 1)
+        } else {
+            text.into()
+        };
         std::fs::write(root.join(name), text).map_err(|error| error.to_string())?;
     }
     Ok(())

@@ -1,7 +1,7 @@
-# SunSpec 모델 1(공통), 701(교류 측정), 704(교류 제어), 713(저장 용량), 715(운전 제어)의 배치. PCS 와 배터리를 묶은 100kW/215kWh ESS 이고 10분마다 방전(+)과 충전(-)을 오간다
 schema: 1
 id: ess
 name: ESS 예시 (SunSpec)
+description: "SunSpec 모델 1(공통), 701(교류 측정), 704(교류 제어), 713(저장 용량), 715(운전 제어)의 배치. PCS 와 배터리를 묶은 100kW/215kWh ESS 이고 10분마다 방전(+)과 충전(-)을 오간다"
 notation: zero
 unmapped: error
 order: ABCD

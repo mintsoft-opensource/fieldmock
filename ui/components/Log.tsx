@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { useEffect, useRef, useState } from 'react';
+import { useFaultNames } from '@/components/FaultButton';
 import { Button } from '@/components/ui/button';
 import { call } from '@/lib/api';
 import { usePoll } from '@/lib/poll';
@@ -43,6 +44,7 @@ export const ofServer = (frame: Frame, { config }: Device) => (frame.device ? fr
 /** 요청 한 줄씩, 새것이 아래. 누르면 오간 바이트를 보인다. 위로 올려 보는 동안에는 따라가지 않는다. */
 export function FrameRows({ frames, who }: { frames: Frame[]; /** 주소로 클라이언트 이름을 찾는다 */ who: (peer: string) => string }) {
   const { t } = usePreferences();
+  const faults = useFaultNames();
   const [open, setOpen] = useState<number | null>(null);
   const rows = useRef<HTMLUListElement>(null);
   const follow = useRef(true);
@@ -50,10 +52,11 @@ export function FrameRows({ frames, who }: { frames: Frame[]; /** 주소로 클�
   useEffect(() => {
     if (follow.current) rows.current?.scrollTo({ top: rows.current.scrollHeight });
   }, [last]);
-  const exceptions: Record<number, string> = { 1: t('지원하지 않는 기능', 'unsupported function'), 2: t('없는 주소이거나 쓰기 금지', 'unknown or read-only address'), 3: t('잘못된 개수나 값', 'bad count or value') };
+  const exceptions: Record<number, string> = { 1: t('지원하지 않는 기능', 'unsupported function'), 2: t('없는 주소이거나 쓰기 금지', 'unknown or read-only address'), 3: t('잘못된 개수나 값', 'bad count or value'), 4: t('기기 고장', 'device failure'), 6: t('기기가 바쁨', 'device busy') };
   const result = (frame: Frame) => {
     if (frame.problem === 'unknownUnit') return t('유닛 {0} 인 서버가 없어 응답하지 않음', 'No device with unit {0}, so no reply', [frame.unit]);
     if (frame.problem === 'malformed') return t('프로토콜 형식에 맞지 않아 처리하지 않음', 'Does not follow the protocol, not handled');
+    if (frame.fault) return t('장애: {0}', 'Fault: {0}', [faults[frame.fault]]);
     if (!frame.exception) return 'OK';
     return frame.protocol.startsWith('modbus') ? `${t('오류', 'Error')} ${String(frame.exception).padStart(2, '0')} ${exceptions[frame.exception] ?? ''}` : `${t('오류 응답', 'Error reply')} 0x${frame.exception.toString(16).toUpperCase().padStart(2, '0')}`;
   };
@@ -71,7 +74,7 @@ export function FrameRows({ frames, who }: { frames: Frame[]; /** 주소로 클�
             <span className="font-mono text-xs leading-5 text-muted-foreground">{new Date(frame.time).toLocaleTimeString('en-GB')}</span>
             <span className="truncate" title={who(frame.peer)}>{who(frame.peer)}</span>
             <span className="truncate font-mono text-xs">{frame.summary}</span>
-            <span className={cn('truncate', frame.exception || frame.problem ? 'font-medium text-destructive' : 'text-muted-foreground')} title={result(frame)}>{result(frame)}</span>
+            <span className={cn('truncate', frame.fault ? 'font-medium text-warning' : frame.exception || frame.problem ? 'font-medium text-destructive' : 'text-muted-foreground')} title={result(frame)}>{result(frame)}</span>
           </button>
           {open === frame.seq && (
             <div className="bg-card px-4 py-2 font-mono text-xs leading-5 break-all text-muted-foreground select-text">

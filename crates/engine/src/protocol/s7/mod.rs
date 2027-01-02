@@ -7,6 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::bank::Slot;
+use crate::fault::{Kind, Want};
 use crate::protocol::{Context, Endpoint, Field, Meta, Protocol, Record, Starting, Support, transport};
 
 pub(crate) mod client;
@@ -33,6 +34,7 @@ impl Protocol for S7 {
             .field(Field::number("pduSize", "Largest PDU", 480.0, 240.0, 960.0).help("The device agrees to this size or to a smaller one the client asks for"))
             .address("DB<n>.DBX<byte>.<bit> | DB<n>.DBB|DBW|DBD<byte> | M|I|Q<byte>.<bit> | MB|MW|MD|IB|IW|ID|QB|QW|QD<byte>. The point type sets the size", &["DB1.DBW0", "DB1.DBX4.0", "MW10", "M0.1", "QD4"])
             .note("ISO-on-TCP connect (any rack and slot), setup communication, read and write variables in DB, M, I and Q, CPU identification. A string point is a plain array of characters without the S7 STRING header. No timers, counters, clock, block transfer, or S7-1200/1500 optimised blocks")
+            .faults(&Kind::ALL)
             .ready()
     }
 
@@ -198,8 +200,18 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
                 if mark & 0x80 == 0 {
                     continue;
                 }
-                let answer = ctx.only(|device, bank| (device.id.clone(), session.handle(device, bank, &pending)));
-                let Some((device, answer)) = answer else { return Ok(()) };
+                // 머리 10바이트 다음이 기능 번호다
+                let want = match (pending.get(1), pending.get(10)) {
+                    (Some(1), Some(4)) => Some(Want::Read),
+                    (Some(1), Some(5)) => Some(Want::Write),
+                    _ => None,
+                };
+                let answer = ctx.ask(
+                    |_| true,
+                    want,
+                    |device, bank| (device.id.clone(), session.handle(device, bank, &pending)),
+                );
+                let Some(((device, answer), act)) = answer else { return Ok(()) };
                 let Some(answer) = answer else {
                     malformed(&raw);
                     return Ok(());
@@ -213,9 +225,10 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, ctx: Context) -> std::io
                     unasked: answer.summary.starts_with("setup communication"),
                     summary: answer.summary,
                     exception: answer.error,
+                    act,
                     ..Record::default()
                 });
-                stream.write_all(&reply).await?;
+                act.send(&mut stream, &reply).await?;
                 pending.clear();
             }
             // 접속 해제 요청

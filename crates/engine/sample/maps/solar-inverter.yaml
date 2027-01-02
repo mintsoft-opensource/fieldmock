@@ -1,7 +1,7 @@
-# SunSpec 모델 1(공통)과 103(3상 인버터)의 배치. 50kW 인버터이고 10분을 하루로 보고 발전한다
 schema: 1
 id: solar-inverter
 name: 태양광 인버터 예시 (SunSpec)
+description: "SunSpec 모델 1(공통)과 103(3상 인버터)의 배치. 50kW 인버터이고 10분을 하루로 보고 발전한다"
 notation: zero
 unmapped: error
 order: ABCD

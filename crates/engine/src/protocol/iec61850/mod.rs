@@ -6,6 +6,7 @@ use fieldmock_core::Point;
 
 use super::{Context, Endpoint, Field, Meta, Protocol, Starting, Support, transport};
 use crate::bank::Slot;
+use crate::fault::Kind;
 use crate::workspace::DeviceConfig;
 use mms::MAX_PDU;
 use model::Model;
@@ -27,6 +28,7 @@ impl Protocol for Iec61850 {
             .field(Field::text("ied", "IED name", DEFAULT_IED).help("Put before the logical device: FIELDMOCK + LD0 = FIELDMOCKLD0"))
             .address("<logical device>/<logical node>.<data object>.<attribute>[<FC>]", &["LD0/MMXU1.TotW.mag.f[MX]", "LD0/XCBR1.Pos.stVal[ST]"])
             .note("MMS over ISO transport: initiate, identify, status, get name list, get variable access attributes, read, and write of single attributes. Values keep the type of the point, before scale and offset; q (uint16), t (uint32 seconds or uint64 milliseconds) and Pos.stVal are sent as quality, UTC time and double point. No reports, no data sets, no control model, no GOOSE or sampled values, no SCL import")
+            .faults(&Kind::ALL)
             .ready()
     }
 

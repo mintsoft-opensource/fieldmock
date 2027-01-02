@@ -52,6 +52,9 @@ export interface BaseMap {
   schema?: number;
   id: string;
   name: string;
+  description?: string;
+  /** 만든 때. 엔진이 적는다 */
+  created?: string;
   /** 주소 체계. 없으면 modbus */
   family?: string;
   notation: Notation;
@@ -70,6 +73,8 @@ export interface VariantMap {
   schema?: number;
   id: string;
   name: string;
+  description?: string;
+  created?: string;
   base: string;
   ops: Op[];
 }
@@ -95,6 +100,11 @@ export interface MapDetails {
 export interface MapSummary {
   id: string;
   name: string;
+  description: string;
+  /** 없으면 0.0.3 전에 만든 맵 */
+  created: string | null;
+  /** 파일을 고친 때(ms) */
+  modified: number | null;
   base: string | null;
   family: string | null;
   rev: string;
@@ -120,6 +130,21 @@ export interface Device {
   running: boolean;
   frozen: boolean;
   note: string | null;
+  /** 재현 중인 장애. 멈추면 사라진다 */
+  fault: Fault | null;
+  /** 이 서버에서 낼 수 있는 장애 */
+  faults: FaultKind[];
+}
+
+export type FaultKind = 'delay' | 'silent' | 'refuse' | 'close';
+
+export interface Fault {
+  kind: FaultKind;
+  seconds: number;
+  /** Modbus 오류 코드 */
+  code: number;
+  percent: number;
+  scope: 'both' | 'read' | 'write';
 }
 
 export interface Snapshot {
@@ -158,6 +183,8 @@ export interface Frame {
   summary: string;
   exception: number | null;
   problem: 'unknownUnit' | 'malformed' | null;
+  /** 이 요청에 낸 장애 */
+  fault: FaultKind | null;
 }
 
 /** 서버에 접속했거나 요청을 보낸 상대 */
@@ -186,4 +213,11 @@ export interface ImportPreview {
   columns: Record<string, number>;
   points: Point[];
   skipped: { line: number; reason: string }[];
+  /** 열 이름이 있는 행 */
+  header: number;
+  /** 엑셀이 아니면 비어 있다 */
+  sheets: string[];
+  sheet: string | null;
+  /** FieldMock 이 내보낸 파일에 적힌 맵 설정 */
+  settings: { name: string; description: string; family: string; notation: Notation; unmapped: BaseMap['unmapped']; order: Order; order16: NonNullable<BaseMap['order16']> } | null;
 }
