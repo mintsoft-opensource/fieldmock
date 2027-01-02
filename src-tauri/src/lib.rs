@@ -149,6 +149,35 @@ async fn ai_stop(app: State<'_, App>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn set_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), String> {
+    window.set_zoom(factor.clamp(0.5, 2.0)).map_err(|error| error.to_string())
+}
+
+/// 작업 폴더나 정해 둔 주소만 연다. 화면이 준 경로는 받지 않는다
+#[tauri::command]
+async fn show(app: State<'_, App>, what: String) -> Result<(), String> {
+    let target = match what.as_str() {
+        "folder" => app.folder().await.ok_or("no folder is open")?.into_os_string(),
+        "releases" => concat!(env!("CARGO_PKG_REPOSITORY"), "/releases").into(),
+        "licenses" => concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/THIRD_PARTY_LICENSES.txt").into(),
+        _ => return Err("nothing to open".into()),
+    };
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut command = std::process::Command::new(opener);
+    // AppImage 가 넣은 라이브러리로는 시스템의 프로그램이 뜨지 않을 수 있다
+    command.arg(target).env_remove("LD_LIBRARY_PATH");
+    let mut child = command.spawn().map_err(|error| format!("cannot run {opener}: {error}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// AI 에게 보여 줄 규격서를 고른다. 취소하면 빈 목록이다.
 #[tauri::command]
 async fn choose_files(handle: AppHandle) -> Result<Vec<PathBuf>, String> {
@@ -265,6 +294,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             call,
             app_info,
+            set_zoom,
+            show,
             choose_workspace,
             choose_files,
             read_table,

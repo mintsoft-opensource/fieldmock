@@ -182,6 +182,24 @@ export function FormDialog({ title, description, footer, children, onClose, clas
   );
 }
 
+/** 창 안을 왼쪽 목록과 오른쪽 내용으로 나눈다. FormDialog 의 높이를 정해 두고 쓴다 */
+export function Pages({ label, pages, chosen, onChoose, children }: { label: string; pages: readonly { id: string; name: string }[]; chosen: string; onChoose: (id: string) => void; children: React.ReactNode }) {
+  return (
+    <div className="-mx-5 -my-4 grid min-h-0 flex-1 grid-cols-[176px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
+      <div className="flex flex-col gap-px overflow-y-auto border-e bg-card px-2 py-3" role="group" aria-label={label}>
+        {pages.map(({ id, name }) => (
+          <button key={id} aria-pressed={id === chosen} className={cn('min-h-8 rounded-md px-2.5 py-1 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring', id === chosen ? 'bg-selection font-semibold text-primary' : 'font-medium hover:bg-foreground/6')} onClick={() => onChoose(id)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <div key={chosen} className="flex min-w-0 flex-col gap-5 overflow-y-auto px-5 py-4 text-[13px]">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export interface Question {
   title: string;
   body: string;

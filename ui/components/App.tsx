@@ -4,7 +4,7 @@ import { cn } from 'cn';
 import { SettingsIcon, TriangleAlertIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Assistant } from '@/components/Assistant';
-import { Confirm, CopyButton, Empty, Field, Note, type Question, Select, StateDot } from '@/components/common';
+import { Confirm, CopyButton, Empty, Note, type Question, Select, StateDot } from '@/components/common';
 import { Clients, useOwnClients } from '@/components/Clients';
 import { Devices } from '@/components/Devices';
 import { Editor } from '@/components/Editor';
@@ -13,19 +13,19 @@ import { MapSettings } from '@/components/MapSettings';
 import { CliDialog } from '@/components/CliDialog';
 import { HelpDialog } from '@/components/HelpDialog';
 import { McpDialog } from '@/components/McpDialog';
+import { SettingsDialog } from '@/components/SettingsDialog';
 import { Sidebar } from '@/components/Sidebar';
 import { StartHint, StartServer } from '@/components/StartServer';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Variants } from '@/components/Variants';
 import { type AiCli, aiClis, appInfo, call, chooseWorkspace, type Info, openSample } from '@/lib/api';
 import { change, type Draft, isDirty, slug, startDraft } from '@/lib/edit';
 import { isBroadcast, isStale, placeOf, protocolOf, revisionOf, rootOf, unitOf } from '@/lib/devices';
 import { readDrafts, writeDrafts } from '@/lib/drafts';
-import { type Language, LANGUAGES } from '@/lib/i18n';
 import { explain } from '@/lib/messages';
 import { usePoll } from '@/lib/poll';
 import { usePreferences } from '@/lib/preferences';
+import { keepRunning, readResume, readRunning } from '@/lib/settings';
 import { type Protocol, ProtocolsProvider } from '@/lib/protocols';
 import { type BaseMap, type Client, isVariant, type MapDetails, type Point, type Snapshot } from '@/lib/types';
 
@@ -33,7 +33,7 @@ type View = 'edit' | 'variants' | 'devices' | 'clients';
 type Dialogs = 'new' | 'import' | 'map' | 'mcp' | 'clis' | 'settings' | 'help' | null;
 
 export function App() {
-  const { t, language, theme, setLanguage, setTheme } = usePreferences();
+  const { t, language } = usePreferences();
   const [info, setInfo] = useState<Info | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -90,6 +90,24 @@ export function App() {
     }
   }, [fail]);
   usePoll(refresh, 1000, workspace !== null);
+
+  // 켜 둔 서버를 폴더별로 기억한다. 지난번 것을 읽기 전에 덮어쓰지 않게 폴더를 연 뒤 한 번은 읽기만 한다
+  const resumed = useRef<string | null>(null);
+  // 폴더를 바꾸는 동안에는 새 폴더의 서버가 지금 폴더의 것으로 적히지 않게 한다
+  const switching = useRef(false);
+  const runningIds = snapshot?.devices.filter(({ running }) => running).map(({ config }) => config.id).join();
+  useEffect(() => {
+    if (!workspace || !snapshot || runningIds === undefined || switching.current) return;
+    if (resumed.current === workspace) {
+      keepRunning(workspace, runningIds ? runningIds.split(',') : []);
+      return;
+    }
+    resumed.current = workspace;
+    if (!readResume()) return;
+    const last = readRunning(workspace);
+    // 실행하지 못한 까닭은 서버 화면에 보인다
+    void Promise.allSettled(snapshot.devices.filter(({ config, running }) => !running && last.includes(config.id)).map(({ config }) => call('start_device', { id: config.id }))).then(refresh);
+  }, [workspace, !snapshot, runningIds, refresh]);
 
   const lookForClis = useCallback(async () => {
     try {
@@ -190,6 +208,7 @@ export function App() {
   };
 
   const openFolder = async (open: () => Promise<string | null>) => {
+    switching.current = true;
     try {
       if (!(await open())) return;
       setSelected(null);
@@ -200,6 +219,8 @@ export function App() {
       enter(await appInfo());
     } catch (error) {
       fail(error);
+    } finally {
+      switching.current = false;
     }
   };
 
@@ -502,32 +523,18 @@ export function App() {
       {dialog === 'clis' && <CliDialog clis={clis ?? []} onLook={lookForClis} onMcp={() => setDialog('mcp')} onClose={() => setDialog(null)} />}
       {dialog === 'help' && <HelpDialog onClose={() => setDialog(null)} />}
       {dialog === 'mcp' && <McpDialog onClose={() => setDialog(null)} info={info} />}
-      <Dialog open={dialog === 'settings'} onOpenChange={(open) => !open && setDialog(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('설정', 'Settings')}</DialogTitle>
-          </DialogHeader>
-          <Field label={t('언어', 'Language')}>
-            <Select
-              value={language}
-              onChange={setLanguage}
-              options={Object.entries(LANGUAGES).map(([value, label]) => ({ value: value as Language, label }))}
-            />
-          </Field>
-          <Field label={t('테마', 'Theme')}>
-            <Select
-              value={theme}
-              onChange={setTheme}
-              options={[
-                { value: 'system', label: t('시스템 설정', 'System') },
-                { value: 'light', label: t('밝게', 'Light') },
-                { value: 'dark', label: t('어둡게', 'Dark') },
-              ]}
-            />
-          </Field>
-          <p className="digits text-xs text-muted-foreground">FieldMock {info.version}</p>
-        </DialogContent>
-      </Dialog>
+      {dialog === 'settings' && (
+        <SettingsDialog
+          info={info}
+          onClose={() => setDialog(null)}
+          onFolder={() => {
+            setDialog(null);
+            void openFolder(chooseWorkspace);
+          }}
+          onClis={() => setDialog('clis')}
+          fail={fail}
+        />
+      )}
       <Confirm question={question} onClose={() => setQuestion(null)} />
     </div>
     </ProtocolsProvider>

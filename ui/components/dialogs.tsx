@@ -15,12 +15,13 @@ import { slug, uniqueName } from '@/lib/edit';
 import { explain } from '@/lib/messages';
 import { usePreferences } from '@/lib/preferences';
 import { DEFAULT_PROTOCOL, familyOf, MODBUS, type Protocol, useProtocols } from '@/lib/protocols';
+import { readNotation, readOrder } from '@/lib/settings';
 import { AREAS, type Area, type BaseMap, type ImportPreview, type Notation, NOTATIONS, type Order, type Point, type Snapshot } from '@/lib/types';
 
 const taken = (snapshot: Snapshot | null) => (id: string) => !!snapshot && (snapshot.maps.some((map) => map.id === id) || snapshot.brokenMaps.some((map) => map.id === id));
-const emptyMap = (id: string, name: string, points: Point[], protocol: Protocol | undefined, notation: Notation = 'modicon'): BaseMap => {
+const emptyMap = (id: string, name: string, points: Point[], protocol: Protocol | undefined, notation: Notation = readNotation(), order: Order = readOrder()): BaseMap => {
   const common = { id, name, notation, unmapped: 'error' as const, points };
-  return !protocol || protocol.family === MODBUS ? { ...common, order: 'ABCD' } : { ...common, notation: 'zero', family: protocol.family, order: protocol.order as Order };
+  return !protocol || protocol.family === MODBUS ? { ...common, order } : { ...common, notation: 'zero', family: protocol.family, order: protocol.order as Order };
 };
 
 interface Common {
@@ -278,7 +279,7 @@ function ImportFile({ onClose, snapshot, onCreate, target, onAppend }: Common & 
           )}
           <Button
             disabled={reading || !points.length || !name.trim() || !protocol?.ready}
-            onClick={() => onCreate({ ...emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon'), ...(preview?.settings && { order: preview.settings.order, order16: preview.settings.order16, unmapped: preview.settings.unmapped }) }, chosen ?? undefined).catch((error) => setError(explain(error, language)))}
+            onClick={() => onCreate({ ...emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon', 'ABCD'), ...(preview?.settings && { order: preview.settings.order, order16: preview.settings.order16, unmapped: preview.settings.unmapped }) }, chosen ?? undefined).catch((error) => setError(explain(error, language)))}
           >
             {t('항목 {0}개로 새 맵 만들기', 'Create a map with {0} points', [points.length])}
           </Button>
