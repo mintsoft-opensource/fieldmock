@@ -810,5 +810,7 @@
  "View releases": "查看发布",
  "Licenses": "许可证",
  "View open source licenses": "查看开源许可证",
- "Fix the problem": "修复问题"
+ "Fix the problem": "修复问题",
+ "Its server is deleted too: {0}.": "此映射表的服务器也会一并删除：{0}。",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "跟随此映射表的副本会以当前内容变为独立映射表：{0}。"
 }

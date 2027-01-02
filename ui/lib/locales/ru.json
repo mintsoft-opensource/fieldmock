@@ -810,5 +810,7 @@
  "View releases": "Открыть выпуски",
  "Licenses": "Лицензии",
  "View open source licenses": "Открыть лицензии открытого ПО",
- "Fix the problem": "Исправить проблему"
+ "Fix the problem": "Исправить проблему",
+ "Its server is deleted too: {0}.": "Её сервер тоже будет удалён: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Копии, следующие за этой картой, станут отдельными картами с текущим содержимым: {0}."
 }

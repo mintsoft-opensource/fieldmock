@@ -810,5 +810,7 @@
  "View releases": "Visa versioner",
  "Licenses": "Licenser",
  "View open source licenses": "Visa licenser för öppen källkod",
- "Fix the problem": "Åtgärda problemet"
+ "Fix the problem": "Åtgärda problemet",
+ "Its server is deleted too: {0}.": "Dess server tas också bort: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Kopior som följer den här minneskartan blir egna minneskartor med sitt nuvarande innehåll: {0}."
 }

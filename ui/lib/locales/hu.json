@@ -810,5 +810,7 @@
  "View releases": "Kiadások megtekintése",
  "Licenses": "Licencek",
  "View open source licenses": "Nyílt forráskódú licencek megtekintése",
- "Fix the problem": "Probléma javítása"
+ "Fix the problem": "Probléma javítása",
+ "Its server is deleted too: {0}.": "A kiszolgálója is törlődik: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Az ezt a térképet követő másolatok a jelenlegi tartalmukkal önálló térképek lesznek: {0}."
 }

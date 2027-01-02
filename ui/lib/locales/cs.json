@@ -810,5 +810,7 @@
  "View releases": "Zobrazit vydání",
  "Licenses": "Licence",
  "View open source licenses": "Zobrazit licence open source",
- "Fix the problem": "Opravit problém"
+ "Fix the problem": "Opravit problém",
+ "Its server is deleted too: {0}.": "Smaže se i její server: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Kopie, které tuto mapu sledují, se stanou samostatnými mapami se současným obsahem: {0}."
 }

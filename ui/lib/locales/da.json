@@ -810,5 +810,7 @@
  "View releases": "Vis udgivelser",
  "Licenses": "Licenser",
  "View open source licenses": "Vis open source-licenser",
- "Fix the problem": "Ret problemet"
+ "Fix the problem": "Ret problemet",
+ "Its server is deleted too: {0}.": "Dens server slettes også: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Kopier, der følger denne mapping, bliver selvstændige mappinger med deres nuværende indhold: {0}."
 }

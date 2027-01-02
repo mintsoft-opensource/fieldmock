@@ -810,5 +810,7 @@
  "View releases": "リリースを見る",
  "Licenses": "ライセンス",
  "View open source licenses": "オープンソースライセンスを見る",
- "Fix the problem": "問題を修正"
+ "Fix the problem": "問題を修正",
+ "Its server is deleted too: {0}.": "このマップのサーバーも削除されます: {0}。",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "このマップに従うコピーは、現在の内容のまま独立したマップになります: {0}。"
 }

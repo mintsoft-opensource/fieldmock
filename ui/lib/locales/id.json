@@ -810,5 +810,7 @@
  "View releases": "Lihat rilis",
  "Licenses": "Lisensi",
  "View open source licenses": "Lihat lisensi open source",
- "Fix the problem": "Perbaiki masalah"
+ "Fix the problem": "Perbaiki masalah",
+ "Its server is deleted too: {0}.": "Servernya juga dihapus: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Salinan yang mengikuti peta ini menjadi peta tersendiri dengan isi saat ini: {0}."
 }

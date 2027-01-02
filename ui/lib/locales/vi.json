@@ -810,5 +810,7 @@
  "View releases": "Xem bản phát hành",
  "Licenses": "Giấy phép",
  "View open source licenses": "Xem giấy phép mã nguồn mở",
- "Fix the problem": "Sửa vấn đề"
+ "Fix the problem": "Sửa vấn đề",
+ "Its server is deleted too: {0}.": "Máy chủ của nó cũng bị xóa: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Các bản sao theo bản đồ này trở thành bản đồ riêng với nội dung hiện tại: {0}."
 }

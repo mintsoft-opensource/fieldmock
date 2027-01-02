@@ -810,5 +810,7 @@
  "View releases": "ดูรีลีส",
  "Licenses": "สัญญาอนุญาต",
  "View open source licenses": "ดูสัญญาอนุญาตโอเพนซอร์ส",
- "Fix the problem": "แก้ปัญหา"
+ "Fix the problem": "แก้ปัญหา",
+ "Its server is deleted too: {0}.": "เซิร์ฟเวอร์ของแมปนี้จะถูกลบด้วย: {0}",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "สำเนาที่ตามแมปนี้จะกลายเป็นแมปอิสระพร้อมเนื้อหาปัจจุบัน: {0}"
 }

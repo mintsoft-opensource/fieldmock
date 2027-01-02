@@ -810,5 +810,7 @@
  "View releases": "Releases bekijken",
  "Licenses": "Licenties",
  "View open source licenses": "Opensourcelicenties bekijken",
- "Fix the problem": "Probleem oplossen"
+ "Fix the problem": "Probleem oplossen",
+ "Its server is deleted too: {0}.": "De bijbehorende server wordt ook verwijderd: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Kopieën die deze memorymap volgen, worden zelfstandige memorymaps met hun huidige inhoud: {0}."
 }

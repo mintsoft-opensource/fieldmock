@@ -276,19 +276,37 @@ export function App() {
     }
   };
 
-  const removeMap = (id: string) =>
+  /** 엔진은 쓰이는 맵을 지우지 않으므로, 이 맵의 서버를 먼저 지우고 따라가던 복제본은 지금 내용으로 떼어 낸다 */
+  const removeMap = (id: string) => {
+    const servers = (snapshot?.devices ?? []).filter(({ config }) => config.map === id);
+    const copies = (snapshot?.maps ?? []).filter(({ base }) => base === id);
     setQuestion({
       title: t('맵을 삭제할까요?', 'Delete this map?'),
-      body: t('maps/{0}.yaml 파일을 지웁니다. 되돌릴 수 없습니다.', 'This removes maps/{0}.yaml and cannot be undone.', [id]),
+      body: [
+        t('maps/{0}.yaml 파일을 지웁니다. 되돌릴 수 없습니다.', 'This removes maps/{0}.yaml and cannot be undone.', [id]),
+        servers.length && t('이 맵의 서버도 함께 지웁니다: {0}.', 'Its server is deleted too: {0}.', [servers.map(({ config }) => config.name).join(', ')]),
+        copies.length && t('이 맵을 따라가던 복제본은 지금 내용 그대로 독립 맵이 됩니다: {0}.', 'Copies that follow this map become maps of their own with their current content: {0}.', [copies.map(({ name }) => name).join(', ')]),
+      ]
+        .filter(Boolean)
+        .join(' '),
       action: t('삭제', 'Delete'),
-      run: () =>
-        void call('delete_map', { id })
-          .then(() => {
-            setDrafts(({ [id]: _, ...rest }) => rest);
-            return refresh();
-          })
-          .catch(fail),
+      run: async () => {
+        try {
+          for (const copy of copies) {
+            const { resolved, rev, error } = await call<MapDetails>('get_map', { id: copy.id });
+            if (!resolved) throw new Error(error ?? copy.name);
+            await call('save_map', { map: resolved, expectedRev: rev });
+          }
+          for (const { config } of servers) await call('delete_device', { id: config.id });
+          await call('delete_map', { id });
+          setDrafts(({ [id]: _, ...rest }) => rest);
+        } catch (error) {
+          fail(error);
+        }
+        await refresh();
+      },
     });
+  };
 
   if (!info) return <Empty title={message?.text ?? ''} />;
   if (!workspace)

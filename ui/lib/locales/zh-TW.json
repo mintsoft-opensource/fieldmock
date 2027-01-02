@@ -810,5 +810,7 @@
  "View releases": "檢視發行版本",
  "Licenses": "授權",
  "View open source licenses": "檢視開放原始碼授權",
- "Fix the problem": "修正問題"
+ "Fix the problem": "修正問題",
+ "Its server is deleted too: {0}.": "此對映表的伺服器也會一併刪除：{0}。",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "跟隨此對映表的複本會以目前內容成為獨立對映表：{0}。"
 }

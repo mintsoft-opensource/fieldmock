@@ -810,5 +810,7 @@
  "View releases": "रिलीज़ देखें",
  "Licenses": "लाइसेंस",
  "View open source licenses": "ओपन सोर्स लाइसेंस देखें",
- "Fix the problem": "समस्या ठीक करें"
+ "Fix the problem": "समस्या ठीक करें",
+ "Its server is deleted too: {0}.": "इसका सर्वर भी हट जाएगा: {0}।",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "इस मैप पर चलने वाली कॉपी अपनी मौजूदा सामग्री के साथ अलग मैप बन जाएँगी: {0}।"
 }

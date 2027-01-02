@@ -810,5 +810,7 @@
  "View releases": "Releases ansehen",
  "Licenses": "Lizenzen",
  "View open source licenses": "Open-Source-Lizenzen ansehen",
- "Fix the problem": "Problem beheben"
+ "Fix the problem": "Problem beheben",
+ "Its server is deleted too: {0}.": "Der zugehörige Server wird ebenfalls gelöscht: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Kopien, die dieser Map folgen, werden mit ihrem jetzigen Inhalt zu eigenen Maps: {0}."
 }

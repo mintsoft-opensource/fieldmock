@@ -810,5 +810,7 @@
  "View releases": "Vezi versiunile",
  "Licenses": "Licențe",
  "View open source licenses": "Vezi licențele open source",
- "Fix the problem": "Remediază problema"
+ "Fix the problem": "Remediază problema",
+ "Its server is deleted too: {0}.": "Se șterge și serverul ei: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Copiile care urmează această hartă devin hărți independente cu conținutul actual: {0}."
 }

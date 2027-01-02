@@ -810,5 +810,7 @@
  "View releases": "عرض الإصدارات",
  "Licenses": "التراخيص",
  "View open source licenses": "عرض تراخيص المصدر المفتوح",
- "Fix the problem": "إصلاح المشكلة"
+ "Fix the problem": "إصلاح المشكلة",
+ "Its server is deleted too: {0}.": "سيُحذف خادمها أيضًا: {0}.",
+ "Copies that follow this map become maps of their own with their current content: {0}.": "النسخ التابعة لهذه الخريطة تصبح خرائط مستقلة بمحتواها الحالي: {0}."
 }
