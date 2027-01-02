@@ -41,6 +41,9 @@ const LEAN = {
 };
 
 const ROW = 36;
+
+/** 행에서 초점을 받을 수 있는 칸. 좁아서 숨긴 열은 뺀다 */
+const cellsOf = (row: Element | null | undefined) => [...(row?.querySelectorAll<HTMLElement>('input:enabled, select:enabled') ?? [])].filter((cell) => cell.offsetParent);
 const OVERSCAN = 8;
 /** 시트 탭의 순서 */
 export const SHEETS: Area[] = ['holding', 'input', 'coil', 'discrete'];
@@ -261,10 +264,10 @@ export function Editor(props: {
 
   useEffect(() => {
     if (focusRow.current === null) return;
-    const cell = grid.current?.querySelector<HTMLInputElement>(`[data-row="${focusRow.current.row}"] [data-column="${focusRow.current.column}"]`);
+    const cell = focusRow.current.column === 'last' ? cellsOf(grid.current?.querySelector(`[data-row="${focusRow.current.row}"]`)).at(-1) : grid.current?.querySelector<HTMLInputElement>(`[data-row="${focusRow.current.row}"] [data-column="${focusRow.current.column}"]`);
     if (!cell) return;
     cell.focus();
-    cell.select();
+    if (cell instanceof HTMLInputElement) cell.select();
     focusRow.current = null;
   });
 
@@ -305,12 +308,12 @@ export function Editor(props: {
     } else if (command && event.code === 'KeyZ') {
       event.preventDefault();
       onDraft(event.shiftKey ? redo : undo);
-    } else if (event.key === 'Tab' && !command && input.dataset.column === (event.shiftKey ? 'address' : 'unit')) {
+    } else if (event.key === 'Tab' && !command && input.closest('[data-row]') && input === cellsOf(input.closest('[data-row]')).at(event.shiftKey ? 0 : -1)) {
       // 다음 행이 아직 그려지지 않았어도 표 밖으로 나가지 않게 한다
       const target = beside(event.shiftKey ? -1 : 1);
       if (target === undefined || target < 0 || target >= map!.points.length) return;
       event.preventDefault();
-      focusRow.current = { row: target, column: event.shiftKey ? 'unit' : 'address' };
+      focusRow.current = { row: target, column: event.shiftKey ? 'last' : 'address' };
       setRow(target);
       reveal(target);
     } else if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) && input.dataset.column && input instanceof HTMLInputElement) {
