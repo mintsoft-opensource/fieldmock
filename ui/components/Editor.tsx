@@ -32,6 +32,9 @@ const COLUMNS = {
 };
 type Layout = keyof typeof COLUMNS;
 
+/** 서버의 값을 아직 읽지 않았다. 그동안은 값 생성 설정 대신 빈칸을 보인다 */
+const NONE: Record<string, PointView> = {};
+
 /** 상세 칸이 열려 목록이 좁아지면 상세에 있는 열(순서·배율·단위, 더 좁으면 영역)을 숨겨 가로로 스크롤하지 않게 한다 */
 const LEAN = {
   modbus:
@@ -86,7 +89,7 @@ export function Editor(props: {
     localStorage.setItem('sheet', sheet ? 'on' : 'off');
   };
   const [checked, setChecked] = useState<{ map: BaseMap; issues: Issue[] } | null>(null);
-  const [views, setViews] = useState<Record<string, PointView>>({});
+  const [views, setViews] = useState(NONE);
   const grid = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // 빈 맵에는 칸이 없어 바탕에 초점을 두어야 바로 붙여넣을 수 있다
@@ -170,7 +173,13 @@ export function Editor(props: {
   };
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.code !== 'KeyF' || document.querySelector('[role=dialog]')) return;
+      if (!(event.metaKey || event.ctrlKey) || document.querySelector('[role=dialog]')) return;
+      // 표 안에서 누른 것은 적던 칸을 먼저 반영하는 onKeyDown 이 맡는다
+      if (event.code === 'KeyS' && !frame.current?.contains(event.target as Node)) {
+        event.preventDefault();
+        document.getElementById('save-map')?.click();
+      }
+      if (event.code !== 'KeyF') return;
       event.preventDefault();
       box.current?.focus();
       box.current?.select();
@@ -592,7 +601,7 @@ export function Editor(props: {
               selected={index === row}
               editable={editable}
               problem={badRows.get(index)}
-              text={live ? views[map.points[index]!.name]?.text : undefined}
+              text={live ? (views[map.points[index]!.name]?.text ?? (views === NONE ? '' : undefined)) : undefined}
               onSelect={select}
               onChange={setPoint}
               onReject={reject}

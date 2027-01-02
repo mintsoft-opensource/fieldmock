@@ -12,6 +12,7 @@ pub mod protocol;
 pub mod sample;
 mod serial;
 mod session;
+mod time;
 mod verify;
 mod workspace;
 

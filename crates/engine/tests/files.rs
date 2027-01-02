@@ -52,7 +52,7 @@ async fn every_sample_map_comes_back_the_same() {
             }
             if format == "xlsx" {
                 let settings = &back["settings"];
-                for key in ["name", "notation", "unmapped", "order"] {
+                for key in ["name", "description", "notation", "unmapped", "order"] {
                     assert_eq!(settings[key], map[key], "{} {key}", map["id"]);
                 }
                 assert_eq!(back["sheets"].as_array().unwrap().len(), 1);

@@ -812,5 +812,10 @@
  "View open source licenses": "オープンソースライセンスを見る",
  "Fix the problem": "問題を修正",
  "Its server is deleted too: {0}.": "このマップのサーバーも削除されます: {0}。",
- "Copies that follow this map become maps of their own with their current content: {0}.": "このマップに従うコピーは、現在の内容のまま独立したマップになります: {0}。"
+ "Copies that follow this map become maps of their own with their current content: {0}.": "このマップに従うコピーは、現在の内容のまま独立したマップになります: {0}。",
+ "Notes": "メモ",
+ "What device this is and where the addresses come from": "どの機器のマップか、アドレスの出典などを書いておきます",
+ "Created": "作成日時",
+ "Last changed": "最終変更",
+ "Not recorded": "記録なし"
 }

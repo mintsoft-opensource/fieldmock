@@ -1,7 +1,7 @@
-# SunSpec 모델 1(공통), 802(배터리), 803(리튬이온 뱅크, 스트링 2개)의 배치. 215kWh 배터리이고 전류와 전력은 방전이 +, 충전이 - 다
 schema: 1
 id: bss
 name: BSS 예시 (SunSpec)
+description: "SunSpec 모델 1(공통), 802(배터리), 803(리튬이온 뱅크, 스트링 2개)의 배치. 215kWh 배터리이고 전류와 전력은 방전이 +, 충전이 - 다"
 notation: zero
 unmapped: error
 order: ABCD

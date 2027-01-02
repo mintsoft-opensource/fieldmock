@@ -812,5 +812,10 @@
  "View open source licenses": "Nyílt forráskódú licencek megtekintése",
  "Fix the problem": "Probléma javítása",
  "Its server is deleted too: {0}.": "A kiszolgálója is törlődik: {0}.",
- "Copies that follow this map become maps of their own with their current content: {0}.": "Az ezt a térképet követő másolatok a jelenlegi tartalmukkal önálló térképek lesznek: {0}."
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Az ezt a térképet követő másolatok a jelenlegi tartalmukkal önálló térképek lesznek: {0}.",
+ "Notes": "Jegyzetek",
+ "What device this is and where the addresses come from": "Melyik eszköz ez, és honnan származnak a címek",
+ "Created": "Létrehozva",
+ "Last changed": "Utolsó módosítás",
+ "Not recorded": "Nincs rögzítve"
 }

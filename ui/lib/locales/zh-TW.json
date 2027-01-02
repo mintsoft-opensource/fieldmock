@@ -812,5 +812,10 @@
  "View open source licenses": "檢視開放原始碼授權",
  "Fix the problem": "修正問題",
  "Its server is deleted too: {0}.": "此對映表的伺服器也會一併刪除：{0}。",
- "Copies that follow this map become maps of their own with their current content: {0}.": "跟隨此對映表的複本會以目前內容成為獨立對映表：{0}。"
+ "Copies that follow this map become maps of their own with their current content: {0}.": "跟隨此對映表的複本會以目前內容成為獨立對映表：{0}。",
+ "Notes": "備註",
+ "What device this is and where the addresses come from": "寫下這是哪台設備、位址來自哪裡",
+ "Created": "建立時間",
+ "Last changed": "最後修改",
+ "Not recorded": "無記錄"
 }

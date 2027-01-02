@@ -9,6 +9,7 @@ import { ProtocolPicker } from '@/components/ProtocolPicker';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { formatAddress } from '@/lib/address';
 import { call, readTable, watchDrops } from '@/lib/api';
 import { slug, uniqueName } from '@/lib/edit';
@@ -41,6 +42,7 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
   const { t, language } = usePreferences();
   const protocols = useProtocols();
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
   const [id, setId] = useState<string | null>(null);
   const [copy, setCopy] = useState('empty');
   const [samples, setSamples] = useState<BaseMap[]>([]);
@@ -53,7 +55,7 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
   const blocked = copy === 'empty' && !!protocol && !protocol.ready;
   const create = () => {
     const map = sample ? { ...sample, id: finalId, name: name.trim() } : copy === 'copy' && copyFrom ? { ...copyFrom, id: finalId, name: name.trim() } : emptyMap(finalId, name.trim(), [], protocol);
-    onCreate(map, copy === 'empty' ? chosen : undefined).catch((error) => setError(explain(error, language)));
+    onCreate({ ...map, description: description.trim() || map.description }, copy === 'empty' ? chosen : undefined).catch((error) => setError(explain(error, language)));
   };
   return (
     <FormDialog
@@ -114,6 +116,9 @@ function NewMap({ onClose, snapshot, copyFrom, onCreate }: Common & { copyFrom: 
               ...(copyFrom ? [{ value: 'copy', label: t('{0} 복제 (저장된 내용)', 'Copy of {0} (as saved)', [copyFrom.name]) }] : []),
             ]}
           />
+        </Field>
+        <Field label={t('설명 메모', 'Notes')}>
+          <Textarea className="max-h-40 text-[13px] md:text-[13px]" placeholder={sample?.description ?? (copy === 'copy' ? copyFrom?.description : undefined) ?? t('어떤 기기의 맵인지, 주소는 어디서 왔는지 적어 두세요', 'What device this is and where the addresses come from')} value={description} onChange={(event) => setDescription(event.target.value)} />
         </Field>
         {copy === 'empty' && (
           <div className="flex flex-col gap-1">
@@ -279,7 +284,7 @@ function ImportFile({ onClose, snapshot, onCreate, target, onAppend }: Common & 
           )}
           <Button
             disabled={reading || !points.length || !name.trim() || !protocol?.ready}
-            onClick={() => onCreate({ ...emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon', 'ABCD'), ...(preview?.settings && { order: preview.settings.order, order16: preview.settings.order16, unmapped: preview.settings.unmapped }) }, chosen ?? undefined).catch((error) => setError(explain(error, language)))}
+            onClick={() => onCreate({ ...emptyMap(slug(name, taken(snapshot)), name.trim(), unique([]), protocol, notation || 'modicon', 'ABCD'), ...(preview?.settings && { order: preview.settings.order, order16: preview.settings.order16, unmapped: preview.settings.unmapped, description: preview.settings.description || undefined }) }, chosen ?? undefined).catch((error) => setError(explain(error, language)))}
           >
             {t('항목 {0}개로 새 맵 만들기', 'Create a map with {0} points', [points.length])}
           </Button>

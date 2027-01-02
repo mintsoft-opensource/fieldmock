@@ -181,6 +181,7 @@ def shoot(browser, url, demo, language, theme, sizes):
 
     page.locator("main > header button").last.click()
     rest()
+    page.get_by_role("button", name="CSV").scroll_into_view_if_needed()
     shot("export", "[role=dialog]")
     escape()
 

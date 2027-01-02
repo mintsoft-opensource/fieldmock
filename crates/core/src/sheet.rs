@@ -115,16 +115,18 @@ pub fn settings(map: &Map, korean: bool) -> Vec<[String; 2]> {
         [say(NAMES[3].0, NAMES[3].1), word(&map.unmapped)],
         [say(NAMES[4].0, NAMES[4].1), word(&map.order)],
         [say(NAMES[5].0, NAMES[5].1), word(&map.order16)],
+        [say(NAMES[6].0, NAMES[6].1), map.description.clone()],
     ]
 }
 
-const NAMES: [(&str, &str); 6] = [
+const NAMES: [(&str, &str); 7] = [
     ("맵 이름", "Map name"),
     ("주소 체계", "Address family"),
     ("주소 표기", "Address style"),
     ("없는 주소를 읽으면", "Unmapped addresses"),
     ("32·64비트 순서", "32/64-bit order"),
     ("16비트 순서", "16-bit order"),
+    ("설명", "Description"),
 ];
 
 /// 내보낸 파일의 설정 시트면 읽는다
@@ -146,6 +148,7 @@ pub fn read_settings(rows: &[Row]) -> Option<Settings> {
         unmapped: parse::<Unmapped>(&find(3)?)?,
         order: parse::<Order>(&find(4)?).filter(|order| order.is_multi())?,
         order16: parse::<Order>(&find(5)?).filter(|order| !order.is_multi())?,
+        description: find(6).unwrap_or_default(),
     })
 }
 

@@ -36,7 +36,8 @@ export function App() {
   const { t, language } = usePreferences();
   const [info, setInfo] = useState<Info | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  /** 목록에서 고른 맵. 화면은 이 맵을 다 읽은 뒤에 한 번에 바꿔, 그사이 비어서 깜빡이지 않게 한다 */
+  const [picked, setPicked] = useState<string | null>(null);
   const [details, setDetails] = useState<MapDetails | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [view, setView] = useState<View>('edit');
@@ -128,14 +129,17 @@ export function App() {
     if (assistant || dialog === 'clis') void lookForClis();
   }, [assistant, dialog, lookForClis]);
 
+  const shown = details?.map.id;
+  const selected = shown !== undefined && snapshot?.maps.some((map) => map.id === shown) ? shown : picked;
   const summary = snapshot?.maps.find((map) => map.id === selected) ?? null;
+  const missing = !snapshot?.maps.some((map) => map.id === picked);
   useEffect(() => {
-    if (!snapshot || summary) return;
+    if (!snapshot || !missing) return;
     const last = localStorage.getItem(`last:${workspace}`);
-    setSelected((snapshot.maps.find((map) => map.id === last) ?? snapshot.maps[0])?.id ?? null);
-  }, [snapshot, summary, workspace]);
+    setPicked((snapshot.maps.find((map) => map.id === last) ?? snapshot.maps[0])?.id ?? null);
+  }, [snapshot, missing, workspace]);
   const pick = (id: string) => {
-    setSelected(id);
+    setPicked(id);
     // 다른 맵을 고르면 기기도 그 맵을 따라간다
     setDevice(null);
     // 복제 화면은 맵의 메뉴로 연 동안만 보인다
@@ -143,7 +147,7 @@ export function App() {
     localStorage.setItem(`last:${workspace}`, id);
   };
 
-  const revision = useMemo(() => revisionOf(snapshot?.maps ?? [], selected), [snapshot, selected]);
+  const revision = useMemo(() => revisionOf(snapshot?.maps ?? [], picked), [snapshot, picked]);
 
   const latest = useRef(0);
   const load = useCallback(
@@ -161,15 +165,16 @@ export function App() {
           return draft && (isDirty(draft) || draft.rev === rev) ? drafts : { ...drafts, [id]: startDraft(map, rev) };
         });
       } catch (error) {
+        if (ticket === latest.current) setDetails(null);
         fail(error);
       }
     },
     [fail],
   );
   useEffect(() => {
-    if (selected && revision) void load(selected);
+    if (picked && revision) void load(picked);
     else setDetails(null);
-  }, [selected, revision, load]);
+  }, [picked, revision, load]);
 
   const dirty = useMemo(() => (snapshot?.maps ?? []).map((map) => map.id).filter((id) => drafts[id] && isDirty(drafts[id])).join(), [drafts, snapshot]);
   const tellDirty = useCallback(() => call('set_dirty', { ids: dirty ? dirty.split(',') : [] }), [dirty]);
@@ -217,7 +222,7 @@ export function App() {
     switching.current = true;
     try {
       if (!(await open())) return;
-      setSelected(null);
+      setPicked(null);
       setDevice(null);
       setDetails(null);
       setSnapshot(null);
@@ -347,7 +352,7 @@ export function App() {
   ];
   const openDevice = (id: string) => {
     const map = devices.find((device) => device.config.id === id)?.config.map;
-    if (map && map !== selected) pick(map);
+    if (map && map !== picked) pick(map);
     setDevice(id);
     setView('devices');
   };
@@ -357,7 +362,7 @@ export function App() {
     <ProtocolsProvider value={protocols}>
     <div className="flex h-screen flex-col">
       <div className="flex min-h-0 flex-1">
-        <Sidebar snapshot={snapshot} selected={selected} dirty={dirty.split(',')} onSelect={pick} onNew={() => setDialog('new')} onImport={() => setDialog('import')} onDelete={removeMap} onDuplicate={(id) => void duplicate(id)} onVariants={(id) => { pick(id); setView('variants'); }} workspace={workspace} onFolder={() => void openFolder(chooseWorkspace)} assistant={assistant} onAssistant={() => setAssistant(!assistant)} onMcp={() => setDialog('mcp')} onSettings={() => setDialog('settings')} onHelp={() => setDialog('help')} />
+        <Sidebar snapshot={snapshot} selected={picked} dirty={dirty.split(',')} onSelect={pick} onNew={() => setDialog('new')} onImport={() => setDialog('import')} onDelete={removeMap} onDuplicate={(id) => void duplicate(id)} onVariants={(id) => { pick(id); setView('variants'); }} workspace={workspace} onFolder={() => void openFolder(chooseWorkspace)} assistant={assistant} onAssistant={() => setAssistant(!assistant)} onMcp={() => setDialog('mcp')} onSettings={() => setDialog('settings')} onHelp={() => setDialog('help')} />
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {summary && (
             <header className="@container flex shrink-0 flex-col">
@@ -381,6 +386,11 @@ export function App() {
                   <button className="flex items-center gap-1 rounded-sm text-start text-xs font-medium text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openDevice(family.find(isStale)!.config.id)}>
                     <TriangleAlertIcon className="size-3" aria-hidden />
                     {t('서버 {0}대는 이전 맵으로 실행 중', '{0} device(s) still run the previous map', [outdated])}
+                  </button>
+                )}
+                {view === 'edit' && summary.description && (
+                  <button className="min-w-0 flex-1 basis-0 truncate rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" title={summary.description} onClick={() => setDialog('map')}>
+                    {summary.description}
                   </button>
                 )}
                 {serving && server && (
@@ -528,10 +538,12 @@ export function App() {
       />
       {dialog === 'map' && summary && (
         <MapSettings
-          id={summary.id}
+          key={summary.id}
+          summary={summary}
           map={draft?.map ?? current?.resolved ?? null}
           editable={!!draft}
-          savable={!!draft && isDirty(draft) && !stale}
+          dirty={!!draft && isDirty(draft)}
+          blocked={!!stale}
           onChange={(fields) => setDrafts((drafts) => (drafts[summary.id] ? { ...drafts, [summary.id]: change(drafts[summary.id]!, { ...drafts[summary.id]!.map, ...fields }) } : drafts))}
           onSave={() => {
             setDialog(null);

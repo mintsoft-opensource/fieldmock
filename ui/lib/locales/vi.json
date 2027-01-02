@@ -812,5 +812,10 @@
  "View open source licenses": "Xem giấy phép mã nguồn mở",
  "Fix the problem": "Sửa vấn đề",
  "Its server is deleted too: {0}.": "Máy chủ của nó cũng bị xóa: {0}.",
- "Copies that follow this map become maps of their own with their current content: {0}.": "Các bản sao theo bản đồ này trở thành bản đồ riêng với nội dung hiện tại: {0}."
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Các bản sao theo bản đồ này trở thành bản đồ riêng với nội dung hiện tại: {0}.",
+ "Notes": "Ghi chú",
+ "What device this is and where the addresses come from": "Đây là thiết bị nào và địa chỉ lấy từ đâu",
+ "Created": "Ngày tạo",
+ "Last changed": "Thay đổi lần cuối",
+ "Not recorded": "Không có dữ liệu"
 }

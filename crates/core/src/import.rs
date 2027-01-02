@@ -43,6 +43,7 @@ pub struct Settings {
     pub unmapped: Unmapped,
     pub order: Order,
     pub order16: Order,
+    pub description: String,
 }
 
 #[derive(Clone, Debug, Serialize)]

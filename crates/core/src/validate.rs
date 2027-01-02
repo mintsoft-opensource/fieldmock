@@ -206,6 +206,8 @@ pub(crate) mod tests {
             schema: 1,
             id: "m".into(),
             name: "M".into(),
+            description: String::new(),
+            created: None,
             family: crate::MODBUS.into(),
             notation: Notation::Modicon,
             unmapped: Unmapped::Error,

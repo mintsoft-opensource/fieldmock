@@ -197,6 +197,8 @@ pub fn tools() -> Vec<Json> {
         "properties": {
             "id": {"type": "string", "description": "Lowercase letters, digits, - and _. Also the file name"},
             "name": {"type": "string"},
+            "description": {"type": "string", "description": "Notes for people: what the device is and where the addresses come from"},
+            "created": {"type": "string", "description": "Set by FieldMock. Cannot be changed"},
             "family": {"type": "string", "description": "Address family from list_protocols. Leave out for Modbus"},
             "notation": {"enum": ["zero", "one", "modicon", "hex"], "description": "How addresses are shown to people. Stored addresses stay 0-based"},
             "unmapped": {"enum": ["error", "zero"], "description": "Reply for addresses not in the map"},

@@ -812,5 +812,10 @@
  "View open source licenses": "Zobacz licencje open source",
  "Fix the problem": "Napraw problem",
  "Its server is deleted too: {0}.": "Jej serwer też zostanie usunięty: {0}.",
- "Copies that follow this map become maps of their own with their current content: {0}.": "Kopie zależne od tej mapy staną się osobnymi mapami z obecną zawartością: {0}."
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Kopie zależne od tej mapy staną się osobnymi mapami z obecną zawartością: {0}.",
+ "Notes": "Notatki",
+ "What device this is and where the addresses come from": "Jakie to urządzenie i skąd pochodzą adresy",
+ "Created": "Utworzono",
+ "Last changed": "Ostatnia zmiana",
+ "Not recorded": "Brak zapisu"
 }

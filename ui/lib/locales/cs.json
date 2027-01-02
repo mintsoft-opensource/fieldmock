@@ -812,5 +812,10 @@
  "View open source licenses": "Zobrazit licence open source",
  "Fix the problem": "Opravit problém",
  "Its server is deleted too: {0}.": "Smaže se i její server: {0}.",
- "Copies that follow this map become maps of their own with their current content: {0}.": "Kopie, které tuto mapu sledují, se stanou samostatnými mapami se současným obsahem: {0}."
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Kopie, které tuto mapu sledují, se stanou samostatnými mapami se současným obsahem: {0}.",
+ "Notes": "Poznámky",
+ "What device this is and where the addresses come from": "O jaké zařízení jde a odkud pocházejí adresy",
+ "Created": "Vytvořeno",
+ "Last changed": "Poslední změna",
+ "Not recorded": "Nezaznamenáno"
 }

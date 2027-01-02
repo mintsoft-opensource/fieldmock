@@ -1,6 +1,7 @@
 schema: 1
 id: power-meter
 name: 전력량계 예시
+description: "전압, 전류, 전력, 누적 전력량을 재는 전력량계"
 notation: modicon
 unmapped: error
 order: ABCD

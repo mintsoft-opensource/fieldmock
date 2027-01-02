@@ -1,6 +1,7 @@
 schema: 1
 id: temp-sensor
 name: 온습도 센서 예시
+description: "온도, 습도, 이슬점을 재는 센서. 32비트 값은 CDAB 순서다"
 notation: modicon
 unmapped: error
 order: CDAB

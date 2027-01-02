@@ -812,5 +812,10 @@
  "View open source licenses": "查看开源许可证",
  "Fix the problem": "修复问题",
  "Its server is deleted too: {0}.": "此映射表的服务器也会一并删除：{0}。",
- "Copies that follow this map become maps of their own with their current content: {0}.": "跟随此映射表的副本会以当前内容变为独立映射表：{0}。"
+ "Copies that follow this map become maps of their own with their current content: {0}.": "跟随此映射表的副本会以当前内容变为独立映射表：{0}。",
+ "Notes": "备注",
+ "What device this is and where the addresses come from": "写下这是哪台设备、地址来自哪里",
+ "Created": "创建时间",
+ "Last changed": "最后修改",
+ "Not recorded": "无记录"
 }

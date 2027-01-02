@@ -812,5 +812,10 @@
  "View open source licenses": "Переглянути ліцензії відкритого ПЗ",
  "Fix the problem": "Виправити проблему",
  "Its server is deleted too: {0}.": "Її сервер теж буде видалено: {0}.",
- "Copies that follow this map become maps of their own with their current content: {0}.": "Копії, що залежать від цієї карти, стануть окремими картами з поточним вмістом: {0}."
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Копії, що залежать від цієї карти, стануть окремими картами з поточним вмістом: {0}.",
+ "Notes": "Нотатки",
+ "What device this is and where the addresses come from": "Що це за пристрій і звідки взято адреси",
+ "Created": "Створено",
+ "Last changed": "Остання зміна",
+ "Not recorded": "Не записано"
 }

@@ -111,6 +111,8 @@ Without `--workspace` it controls the folder open in the app. AI clients cannot 
 schema: 1
 id: acme-pm100
 name: ACME power meter PM100
+description: From the PM100 manual, page 42   # your notes
+created: 2027-01-02T09:00:00Z                # written by FieldMock
 notation: modicon      # how addresses are displayed
 unmapped: error        # or zero
 order: ABCD

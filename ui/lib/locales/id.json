@@ -812,5 +812,10 @@
  "View open source licenses": "Lihat lisensi open source",
  "Fix the problem": "Perbaiki masalah",
  "Its server is deleted too: {0}.": "Servernya juga dihapus: {0}.",
- "Copies that follow this map become maps of their own with their current content: {0}.": "Salinan yang mengikuti peta ini menjadi peta tersendiri dengan isi saat ini: {0}."
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Salinan yang mengikuti peta ini menjadi peta tersendiri dengan isi saat ini: {0}.",
+ "Notes": "Catatan",
+ "What device this is and where the addresses come from": "Perangkat apa ini dan dari mana alamatnya",
+ "Created": "Dibuat",
+ "Last changed": "Terakhir diubah",
+ "Not recorded": "Tidak tercatat"
 }

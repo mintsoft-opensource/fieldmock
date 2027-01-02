@@ -812,5 +812,10 @@
  "View open source licenses": "Açık kaynak lisanslarını gör",
  "Fix the problem": "Sorunu düzelt",
  "Its server is deleted too: {0}.": "Sunucusu da silinir: {0}.",
- "Copies that follow this map become maps of their own with their current content: {0}.": "Bu haritayı izleyen kopyalar şimdiki içerikleriyle bağımsız haritalara dönüşür: {0}."
+ "Copies that follow this map become maps of their own with their current content: {0}.": "Bu haritayı izleyen kopyalar şimdiki içerikleriyle bağımsız haritalara dönüşür: {0}.",
+ "Notes": "Notlar",
+ "What device this is and where the addresses come from": "Bu hangi cihaz ve adresler nereden geliyor",
+ "Created": "Oluşturulma",
+ "Last changed": "Son değişiklik",
+ "Not recorded": "Kayıt yok"
 }
