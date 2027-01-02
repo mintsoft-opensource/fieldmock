@@ -4,7 +4,7 @@
 
 [한국어 안내](#한국어) · Apache-2.0 · Maintained by MintSoft
 
-> Version 0.0.2. Developed and tried on macOS. Windows and Linux are built and tested in CI only. It has not been tried with commercial SCADA software, with real serial ports, or next to the physical devices it imitates.
+> Version 0.0.3. Developed and tried on macOS. Windows and Linux are built and tested in CI only. It has not been tried with commercial SCADA software, with real serial ports, or next to the physical devices it imitates.
 
 ![Three devices compared with one map, each with the reason it is read wrong](assets/screenshot.png)
 

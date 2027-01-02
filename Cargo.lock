@@ -1466,7 +1466,7 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-app"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "calamine",
  "encoding_rs",
@@ -1487,7 +1487,7 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-cli"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "clap",
  "fieldmock-engine",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "csv",
  "encoding_rs",
@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "fieldmock-engine"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "async-opcua",
  "axum",
